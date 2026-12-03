@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       data_tag:
-        description: 'Release tag holding Planets-offline-data.zip and its SHA-256'
+        description: 'Release tag holding PlanetPhase-offline-data.zip and its SHA-256'
         required: true
         default: map-data
         type: string
@@ -22,6 +22,32 @@ jobs:
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.12'
+      - name: Prepare Rust and WebView2
+        shell: pwsh
+        run: |
+          rustup update stable --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup target add x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $id = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $registry = @(
+            "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$id",
+            "HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$id"
+          )
+          $runtime = Get-ItemProperty -Path $registry -Name pv -ErrorAction SilentlyContinue |
+            Where-Object { [version]$_.pv -ge [version]'110.0' }
+          if (!$runtime) {
+            $installer = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $installer
+            $signature = Get-AuthenticodeSignature $installer
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
+              throw 'Invalid WebView2 installer signature'
+            }
+            $process = Start-Process -FilePath $installer -ArgumentList '/silent','/install' -Wait -PassThru
+            if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+          }
       - name: Download and verify offline data
         shell: pwsh
         env:
@@ -29,21 +55,21 @@ jobs:
           DATA_TAG: ${{ inputs.data_tag }}
         run: |
           gh release download $env:DATA_TAG --repo $env:GITHUB_REPOSITORY `
-            --pattern 'Planets-offline-data.zip' --pattern 'Planets-offline-data.zip.sha256' --dir $env:RUNNER_TEMP
+            --pattern 'PlanetPhase-offline-data.zip' --pattern 'PlanetPhase-offline-data.zip.sha256' --dir $env:RUNNER_TEMP
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $archive = Join-Path $env:RUNNER_TEMP 'Planets-offline-data.zip'
+          $archive = Join-Path $env:RUNNER_TEMP 'PlanetPhase-offline-data.zip'
           $expected = ((Get-Content "$archive.sha256" -Raw).Trim() -split '\s+')[0]
           if ((Get-FileHash $archive -Algorithm SHA256).Hash -ine $expected) { throw 'Data SHA-256 mismatch' }
-      - name: Build and run Windows startup smoke test
+      - name: Build PlanetPhase and test automatic offline data loading
         shell: pwsh
         run: |
-          python packaging/build_windows.py --data-archive (Join-Path $env:RUNNER_TEMP 'Planets-offline-data.zip')
+          python packaging/build_windows.py --data-archive (Join-Path $env:RUNNER_TEMP 'PlanetPhase-offline-data.zip')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: Planets-windows-x64
+          name: PlanetPhase-windows-x64-tauri
           path: |
-            dist/Planets-windows-x64.zip
-            dist/Planets-windows-x64.zip.sha256
+            dist/PlanetPhase-windows-x64-tauri.zip
+            dist/PlanetPhase-windows-x64-tauri.zip.sha256
           if-no-files-found: error
           compression-level: 0

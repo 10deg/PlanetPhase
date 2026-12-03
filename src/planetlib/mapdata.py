@@ -50,6 +50,8 @@ class PlanetMap:
         self.cache = cache
         self.custom_dem = None
         self.ephemeris_kernel = None
+        self.offline_pack = None
+        self.offline_error = None
         self.packed_dem = None
         self.color = self.open_raster(kernel / self.model.color)
         self.dem = self.open_raster(kernel / self.model.dem)
@@ -95,7 +97,11 @@ class PlanetMap:
         if self.fill_source and self.dem_path("high", True).is_file():
             return self.dem_path("high", True)
         high = self.dem_path("high", False)
-        return high if high.is_file() else self.cache / f"{self.key}_dem.png"
+        if high.is_file():
+            return high
+        fill = bool(self.fill_source and self.dem_path("low", True).is_file())
+        low = self.dem_path("low", fill)
+        return low if low.is_file() else self.cache / f"{self.key}_dem.png"
 
     def health(self):
         self.features.reload()
@@ -130,6 +136,8 @@ class PlanetMap:
             "darkside": self.model.darkside, "feature_count": len(self.features.features()),
             "feature_errors": self.features.error_count(),
             "ephemeris_kernel": self.ephemeris_kernel.metadata() if self.ephemeris_kernel else None,
+            "offline_pack": self.offline_pack,
+            "offline_error": self.offline_error,
         }
 
     def catalogue(self, reload=False):

@@ -1,10 +1,10 @@
-"""Create the portable Windows x64 atlas, including its offline datasets."""
+"""Create Windows x64 application, data or combined portable packages."""
 
 from __future__ import annotations
 
 import argparse
 from contextlib import closing
-import hashlib
+import gzip
 import os
 from pathlib import Path
 import shutil
@@ -12,33 +12,27 @@ import sqlite3
 import struct
 import subprocess
 import sys
+import tarfile
 from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from planetlib.catalog import DEM_WIDTHS, PLANETS, dem_texture_path
+from planetlib.catalog import PLANETS
+from planetlib.offline import (
+    BASE_TILE_ZOOM, DATA_ARCHIVE, SPK, SPK_SHA256, check_bundle, data_files, extract_bundle, sha256,
+)
 
-ELECTRON = "45.6.0"
-ELECTRON_ARCHIVE = f"electron-v{ELECTRON}-win32-x64.zip"
-ELECTRON_SHA256 = "db3d574a51ccedc5b113002b364a9f5d89def2764dc42f9c3bbcf4fb49759ce9"
 PYTHON = "3.12.10"
 PYTHON_ARCHIVE = f"python-{PYTHON}-embed-amd64.zip"
 PYTHON_SHA256 = "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
-SPK_SHA256 = "c1c7feeab882263fc493a9d5a5b2ddd71b54826cdf65d8d17a76126b260a49f2"
-SPK = "kernels/de440s.bsp"
-VENUS_FILL = "kernels/Venus_PDS_Topo.dat"
 FEATURES = [f"{key}_features.json" for key in PLANETS] + ["landmarks.json"]
-DATA_ARCHIVE = "Planets-offline-data.zip"
-
-
-def sha256(path):
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
+PRODUCT = "PlanetPhase"
+TARGET = "x86_64-pc-windows-msvc"
+APP_ARCHIVE = f"{PRODUCT}-windows-x64-tauri.zip"
+FULL_ARCHIVE = f"{PRODUCT}-windows-x64-tauri-full.zip"
+PYTHON_PAYLOAD_TAG = b"PPPYBIN1"
 
 
 def download(directory, name, checksum, *urls):
@@ -62,58 +56,44 @@ def download(directory, name, checksum, *urls):
     raise RuntimeError(f"Could not download a verified {name}")
 
 
-def data_files():
-    files = [SPK, VENUS_FILL]
-    for key in PLANETS:
-        files.append(f"cache/{key}_tiles.sqlite")
-        for level in DEM_WIDTHS:
-            files.append(dem_texture_path(Path("cache"), key, level).as_posix())
-            if key == "venus":
-                files.append(dem_texture_path(Path("cache"), key, level, True).as_posix())
-    return files
-
-
 def stage_data(destination, args):
-    names = data_files()
     if args.data_archive:
-        with ZipFile(args.data_archive) as source:
-            if sorted(source.namelist()) != sorted(names):
-                raise ValueError("离线数据压缩包内容与打包清单不符")
-            for name in names:
-                target = destination / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with source.open(name) as data, target.open("wb") as output:
-                    shutil.copyfileobj(data, output, length=1024 * 1024)
-    else:
-        kernel = args.ephemeris or ROOT / SPK
-        if not kernel.is_file() and args.ephemeris is None:
-            kernel = download(args.download_dir, "de440s.bsp", SPK_SHA256,
-                              "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440s.bsp")
-        for name in names:
-            source = kernel if name == SPK else ROOT / name
-            if not source.is_file():
-                raise FileNotFoundError(f"缺少 {source}，请先生成离线地图缓存")
-            target = destination / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
-    if sha256(destination / SPK) != SPK_SHA256:
-        raise ValueError("内置 de440s.bsp 的 SHA-256 不匹配")
-    if (destination / VENUS_FILL).stat().st_size != 524160:
-        raise ValueError("金星 PDS 补缺文件不完整")
-    for key in PLANETS:
-        path = destination / "cache" / f"{key}_tiles.sqlite"
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-            zoom = int(db.execute("SELECT value FROM metadata WHERE key = 'max_zoom'").fetchone()[0])
-            if zoom != PLANETS[key].tile_zoom or db.execute("SELECT 1 FROM tiles WHERE z=0 LIMIT 1").fetchone() is None:
-                raise ValueError(f"{key} 的瓦片层级不完整")
-        for level, width in DEM_WIDTHS.items():
-            for fill in ((False, True) if key == "venus" else (False,)):
-                path = dem_texture_path(destination / "cache", key, level, fill)
-                with path.open("rb") as handle:
-                    header = handle.read(24)
-                expected = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", width, width // 2)
-                if header != expected:
-                    raise ValueError(f"{path.name} 的高程格式或尺寸无效")
+        extract_bundle(args.data_archive, destination)
+        return
+    kernel = args.ephemeris or ROOT / SPK
+    if not kernel.is_file() and args.ephemeris is None:
+        kernel = download(args.download_dir, "de440s.bsp", SPK_SHA256,
+                          "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440s.bsp")
+    for name in data_files():
+        source = kernel if name == SPK else ROOT / name
+        if not source.is_file():
+            raise FileNotFoundError(f"缺少 {source}，请先生成离线地图缓存")
+        target = destination / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+    check_bundle(destination)
+
+
+def stage_basemaps(source, destination):
+    """Keep the lowest texture levels and coarse DEM grids for all three bodies."""
+    for name in data_files(base=True):
+        target = destination / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.suffix != ".sqlite":
+            shutil.copyfile(source / name, target)
+            continue
+        with closing(sqlite3.connect(target, uri=True)) as db, db:
+            db.execute("ATTACH DATABASE ? AS source", ((source / name).as_uri() + "?mode=ro",))
+            db.execute("CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            db.execute("CREATE TABLE tiles (z INTEGER, x INTEGER, y INTEGER, data BLOB NOT NULL, "
+                       "PRIMARY KEY(z,x,y)) WITHOUT ROWID")
+            db.execute("INSERT INTO metadata SELECT * FROM source.metadata")
+            zoom = db.execute("SELECT CAST(value AS INTEGER) FROM metadata WHERE key='max_zoom'").fetchone()[0]
+            zoom = min(BASE_TILE_ZOOM, zoom)
+            db.execute("INSERT INTO tiles SELECT * FROM source.tiles WHERE z <= ?", (zoom,))
+            db.execute("UPDATE metadata SET value = ? WHERE key = 'max_zoom'", (str(zoom),))
+            db.execute("UPDATE metadata SET value = (SELECT COUNT(*) FROM tiles) WHERE key = 'tile_count'")
+    check_bundle(destination, base=True)
 
 
 def package_tree(root, destination, prefix=None):
@@ -146,18 +126,24 @@ def check_windows_exe(path):
             raise ValueError(f"{path.name} 不是 Windows x64 可执行文件")
 
 
-def stage_runtime(destination, args):
-    electron = download(args.download_dir, ELECTRON_ARCHIVE, ELECTRON_SHA256,
-                        f"https://github.com/electron/electron/releases/download/v{ELECTRON}/{ELECTRON_ARCHIVE}",
-                        f"https://cdn.npmmirror.com/binaries/electron/v{ELECTRON}/{ELECTRON_ARCHIVE}")
+def stage_launcher(destination, args):
+    source = args.launcher
+    if source is None:
+        if sys.platform != "win32":
+            raise RuntimeError("请先交叉编译 Windows 目标，再通过 --launcher 提供 planetphase.exe")
+        target_dir = args.download_dir / "tauri-target"
+        subprocess.run(["cargo", "build", "--locked", "--release", "--target", TARGET,
+                        "--target-dir", str(target_dir),
+                        "--manifest-path", str(ROOT / "desktop" / "tauri" / "Cargo.toml")], check=True)
+        source = target_dir / TARGET / "release" / "planetphase.exe"
+    check_windows_exe(source)
+    shutil.copyfile(source, destination / f"{PRODUCT}.exe")
+
+
+def stage_runtime(runtime, args):
     python = download(args.download_dir, PYTHON_ARCHIVE, PYTHON_SHA256,
                       f"https://www.python.org/ftp/python/{PYTHON}/{PYTHON_ARCHIVE}")
-    with ZipFile(electron) as archive:
-        archive.extractall(destination)
-    (destination / "electron.exe").rename(destination / "Planets.exe")
-    (destination / "resources" / "default_app.asar").unlink(missing_ok=True)
-    runtime = destination / "resources" / "python"
-    runtime.mkdir()
+    runtime.mkdir(parents=True, exist_ok=True)
     with ZipFile(python) as archive:
         archive.extractall(runtime)
     (runtime / "python312._pth").write_text("python312.zip\n.\nLib/site-packages\nimport site\n", encoding="ascii")
@@ -170,21 +156,71 @@ def stage_runtime(destination, args):
         subprocess.run([*pip, "download", "--dest", str(wheels), *flags], check=True)
     subprocess.run([*pip, "install", "--target", str(runtime / "Lib" / "site-packages"), "--no-compile",
                     "--no-index", "--find-links", str(wheels), *flags], check=True)
-    check_windows_exe(destination / "Planets.exe")
     check_windows_exe(runtime / "python.exe")
+
+
+def embed_runtime(executable, runtime, payload):
+    with payload.open("wb") as stream, gzip.GzipFile(
+        fileobj=stream, filename="", mode="wb", compresslevel=5, mtime=0
+    ) as compressed:
+        with tarfile.open(fileobj=compressed, mode="w") as archive:
+            for file in sorted(runtime.rglob("*")):
+                if file.is_file():
+                    info = archive.gettarinfo(str(file), file.relative_to(runtime).as_posix())
+                    info.mtime = 0
+                    info.uid = info.gid = 0
+                    info.uname = info.gname = ""
+                    with file.open("rb") as data:
+                        archive.addfile(info, data)
+    footer = struct.pack("<Q32s8s", payload.stat().st_size, bytes.fromhex(sha256(payload)), PYTHON_PAYLOAD_TAG)
+    with executable.open("ab") as output, payload.open("rb") as source:
+        shutil.copyfileobj(source, output, length=1024 * 1024)
+        output.write(footer)
 
 
 def stage_application(destination):
     folder = destination / "resources" / "app"
     folder.mkdir()
-    for name in ("desktop", "src", "web/map"):
+    for name in ("src", "web/map"):
         shutil.copytree(ROOT / name, folder / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    (folder / "desktop").mkdir()
+    shutil.copyfile(ROOT / "desktop" / "worker.py", folder / "desktop" / "worker.py")
     (folder / "data").mkdir()
     for name in FEATURES:
         shutil.copyfile(ROOT / "data" / name, folder / "data" / name)
-    for name in ("package.json", "LICENSE"):
-        shutil.copyfile(ROOT / name, folder / name)
+    shutil.copyfile(ROOT / "LICENSE", folder / "LICENSE")
     shutil.copyfile(ROOT / "packaging" / "WINDOWS.md", destination / "README.zh-CN.md")
+
+
+def verify_application(install, stage, archive, full):
+    profile = stage / "test-settings"
+    report = stage / "test-result.txt"
+    launcher = [str(install / f"{PRODUCT}.exe"), "--smoke-test"]
+
+    def smoke(level, viewport):
+        report.unlink(missing_ok=True)
+        env = {**os.environ, "PLANETS_DEV_USER_DATA": str(profile),
+               "PLANETS_TEST_REPORT": str(report), "PLANETS_TEST_DATA_LEVEL": level,
+               "PLANETS_TEST_VIEWPORT": viewport}
+        try:
+            result = subprocess.run(launcher, timeout=300, env=env)
+        except subprocess.TimeoutExpired as error:
+            raise RuntimeError(f"WebView2 自检超时（{level}，{viewport}）") from error
+        summary = report.read_text(encoding="utf-8") if report.is_file() else "未收到 WebView2 自检报告"
+        if result.returncode or not summary.startswith("PlanetPhase WebView2 smoke test passed"):
+            raise RuntimeError(summary)
+        print(summary, flush=True)
+
+    smoke("full" if full else "base", "1920x1080")
+    if not full and archive:
+        smoke("base", "1536x864")
+        portable = install / DATA_ARCHIVE
+        shutil.copyfile(archive, portable)
+        try:
+            smoke("portable", "1536x864")
+            smoke("portable", "1024x720")
+        finally:
+            portable.unlink()
 
 
 def main():
@@ -192,8 +228,11 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
     parser.add_argument("--download-dir", type=Path, default=ROOT / ".cache" / "desktop-build")
     parser.add_argument("--ephemeris", type=Path, help="use this verified local DE440s kernel")
-    parser.add_argument("--data-archive", type=Path, help="use a generated offline data ZIP")
-    parser.add_argument("--data-only", action="store_true", help="create the reusable data ZIP only")
+    parser.add_argument("--data-archive", type=Path, help="use a generated offline data ZIP for bundling or testing")
+    parser.add_argument("--launcher", type=Path, help="use a prebuilt Windows x64 Tauri executable")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--data-only", action="store_true", help="create the reusable data ZIP only")
+    mode.add_argument("--full", action="store_true", help="bundle the higher-resolution data in the application ZIP")
     parser.add_argument("--cached", action="store_true", help="use Windows wheels already in --download-dir")
     args = parser.parse_args()
     args.output = args.output.resolve()
@@ -206,15 +245,23 @@ def main():
             stage_data(stage, args)
             package_tree(stage, args.output / DATA_ARCHIVE)
             return
-        install = stage / "Planets"
+        install = stage / PRODUCT
         install.mkdir()
-        stage_runtime(install, args)
+        stage_launcher(install, args)
+        offline = install / "resources" / "offline"
+        if args.full:
+            stage_data(offline, args)
+        else:
+            source = stage / "map-source"
+            stage_data(source, args)
+            stage_basemaps(source, offline)
+        runtime = stage / "python"
+        stage_runtime(runtime, args)
+        embed_runtime(install / f"{PRODUCT}.exe", runtime, stage / "python.tar.gz")
         stage_application(install)
-        stage_data(install / "resources" / "offline", args)
         if sys.platform == "win32":
-            subprocess.run([str(install / "Planets.exe"), "--smoke-test"], check=True, timeout=90,
-                           env={**os.environ, "PLANETS_DEV_USER_DATA": str(stage / "test-settings")})
-        package_tree(install, args.output / "Planets-windows-x64.zip", "Planets")
+            verify_application(install, stage, args.data_archive, args.full)
+        package_tree(install, args.output / (FULL_ARCHIVE if args.full else APP_ARCHIVE), PRODUCT)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,18 +20,51 @@ from marslib.raster import TiffRaster
 from planetlib.catalog import DEM_WIDTHS, PLANETS, dem_texture_path
 from planetlib.dem import check_global_dem, pack_dem
 from planetlib.mapdata import CustomDEM, MapData
+from planetlib.offline import DATA_ARCHIVE, SPK, bundle_present, extract_bundle
 from planetlib.spk import EphemerisKernel
 
 
 class DesktopAtlas:
-    def __init__(self, bundle, user_dir):
-        self.atlas = MapData(bundle / "kernels", ROOT / "data", bundle / "cache")
-        self.default_kernel = EphemerisKernel.open(bundle / "kernels" / "de440s.bsp")
+    def __init__(self, bundle, user_dir, portable_package=None):
         self.user_dir = user_dir
         self.imports = user_dir / "imports"
         self.imports.mkdir(parents=True, exist_ok=True)
         self.preferences = user_dir / "sources.json"
-        self.entries = self.restore_sources()
+        saved = self.read_sources()
+        name = None
+        if bundle_present(bundle, base=True):
+            name = "内置高清数据" if bundle_present(bundle) else "内置基础地图"
+        self.atlas, self.default_kernel, self.entries = self.load_bundle(bundle, name, saved)
+        self.entries.update({key: saved[key] for key in ("offline", "portable") if key in saved})
+        portable_error = None
+        if portable_package and portable_package.is_file():
+            try:
+                stat = portable_package.stat()
+                signature = [str(portable_package.resolve()), stat.st_size, stat.st_mtime_ns]
+                entry = self.entries.get("portable")
+                if (isinstance(entry, dict) and entry.get("archive") == signature
+                        and bundle_present(self.entry_path(entry))):
+                    self.restore_bundle(entry)
+                else:
+                    self.import_offline(portable_package, "portable", signature)
+                return
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+                portable_error = f"高清离线数据包未启用。{error}"
+        if self.entries.get("offline"):
+            try:
+                self.restore_bundle(self.entries["offline"])
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                print(f"无法恢复离线数据包：{error}", file=sys.stderr)
+        for planet in self.atlas.planets.values():
+            planet.offline_error = portable_error
+
+    def restore_bundle(self, entry):
+        directory = self.entry_path(entry)
+        if not bundle_present(directory):
+            raise ValueError("已解压的离线数据包不完整")
+        atlas, kernel, _ = self.load_bundle(directory, entry["name"], self.entries)
+        self.atlas.close()
+        self.atlas, self.default_kernel = atlas, kernel
 
     def entry_path(self, entry):
         asset = entry["asset"]
@@ -39,33 +72,43 @@ class DesktopAtlas:
             raise ValueError("自定义数据记录无效")
         return self.imports / asset
 
-    def restore_sources(self):
-        entries = {}
-        self.set_kernel(self.default_kernel)
+    def read_sources(self):
         if not self.preferences.is_file():
-            return entries
+            return {}
         try:
             saved = json.loads(self.preferences.read_text(encoding="utf-8"))
             if not isinstance(saved, dict):
                 raise ValueError("sources.json 必须是对象")
         except (OSError, ValueError) as error:
             print(f"无法读取自定义数据设置：{error}", file=sys.stderr)
-            return entries
+            return {}
+        return saved
+
+    def load_bundle(self, bundle, name, saved):
+        path = bundle / SPK
+        default_kernel = EphemerisKernel.open(path) if path.is_file() else None
+        atlas = MapData(bundle / "kernels", ROOT / "data", bundle / "cache")
+        for planet in atlas.planets.values():
+            planet.offline_pack = name
+            planet.ephemeris_kernel = default_kernel
+        entries = {}
         for key, entry in saved.items():
+            if key != "spk" and key not in atlas.planets:
+                continue
             try:
                 asset = self.entry_path(entry)
                 if key == "spk":
-                    self.set_kernel(EphemerisKernel.open(asset, entry["name"], custom=True))
-                elif key in self.atlas.planets:
+                    kernel = EphemerisKernel.open(asset, entry["name"], custom=True)
+                    for planet in atlas.planets.values():
+                        planet.ephemeris_kernel = kernel
+                else:
                     if not all(dem_texture_path(asset, key, level).is_file() for level in DEM_WIDTHS):
                         raise ValueError("高程缓存不完整")
-                    self.atlas.planets[key].custom_dem = CustomDEM(asset, entry["name"], float(entry["resolution_m"]))
-                else:
-                    continue
+                    atlas.planets[key].custom_dem = CustomDEM(asset, entry["name"], float(entry["resolution_m"]))
                 entries[key] = entry
             except (OSError, ValueError, KeyError, TypeError) as error:
                 print(f"无法恢复 {key} 的自定义数据：{error}", file=sys.stderr)
-        return entries
+        return atlas, default_kernel, entries
 
     def set_kernel(self, kernel):
         for planet in self.atlas.planets.values():
@@ -85,13 +128,13 @@ class DesktopAtlas:
             temporary.unlink(missing_ok=True)
         self.entries = entries
         if previous:
-            path = self.entry_path(previous)
             try:
+                path = self.entry_path(previous)
                 if path.is_dir():
                     shutil.rmtree(path)
                 else:
                     path.unlink(missing_ok=True)
-            except OSError as error:
+            except (OSError, ValueError, KeyError, TypeError) as error:
                 print(f"无法清理旧导入文件：{error}", file=sys.stderr)
 
     def import_dem(self, planet, path):
@@ -129,6 +172,30 @@ class DesktopAtlas:
         self.set_kernel(kernel)
         return kernel.metadata()
 
+    def import_offline(self, path, key="offline", signature=None):
+        if path.suffix.lower() != ".zip":
+            raise ValueError(f"请选择 {DATA_ARCHIVE}")
+        asset = self.imports / uuid4().hex
+        atlas = None
+        try:
+            with TemporaryDirectory(dir=self.imports) as temporary:
+                staged = Path(temporary) / "data"
+                extract_bundle(path, staged)
+                staged.rename(asset)
+            atlas, kernel, _ = self.load_bundle(asset, path.name, self.entries)
+            entry = {"asset": asset.name, "name": path.name}
+            if signature is not None:
+                entry["archive"] = signature
+            self.commit_source(key, entry)
+        except Exception:
+            if atlas is not None:
+                atlas.close()
+            shutil.rmtree(asset, ignore_errors=True)
+            raise
+        self.atlas.close()
+        self.atlas, self.default_kernel = atlas, kernel
+        return {"name": path.name}
+
     def handle(self, request):
         op = request.get("op")
         if op == "get":
@@ -139,6 +206,8 @@ class DesktopAtlas:
             return self.import_dem(request.get("planet"), Path(request["file"]))
         if op == "import-spk":
             return self.import_spk(Path(request["file"]))
+        if op == "import-offline":
+            return self.import_offline(Path(request["file"]))
         if op == "reset-dem" and request.get("planet") in self.atlas.planets:
             key = request["planet"]
             self.commit_source(key)
@@ -149,7 +218,7 @@ class DesktopAtlas:
         if op == "reset-spk":
             self.commit_source("spk")
             self.set_kernel(self.default_kernel)
-            return self.default_kernel.metadata()
+            return self.default_kernel.metadata() if self.default_kernel else {}
         raise ValueError("无效的桌面数据操作")
 
 
@@ -157,10 +226,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path, required=True)
     parser.add_argument("--user-dir", type=Path, required=True)
+    parser.add_argument("--portable-package", type=Path)
     args = parser.parse_args()
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
-    desktop = DesktopAtlas(args.bundle, args.user_dir)
+    sys.stderr.reconfigure(encoding="utf-8")
+    desktop = DesktopAtlas(args.bundle, args.user_dir, args.portable_package)
     try:
         for line in sys.stdin:
             ident = None

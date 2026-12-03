@@ -6,6 +6,8 @@ cache/
 kernels/
 dist/
 build/
+desktop/tauri/target/
+desktop/tauri/gen/
 out/
 node_modules/
 __pycache__/

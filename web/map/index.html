@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>行星地图 · Planets</title>
+<title>行星地图 · PlanetPhase</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/map.css">
 </head>
@@ -12,7 +12,7 @@
   <div class="brand">
     <div>
       <h1>行星地图</h1>
-      <p>Planets</p>
+      <p>PlanetPhase</p>
     </div>
   </div>
   <nav class="planet-nav" aria-label="行星">
@@ -23,6 +23,8 @@
   <div class="map-label-bar" id="map-label-bar" data-collapsed="true">
     <button class="ghost annotate" id="labels-toggle" aria-pressed="true"
             title="显示或隐藏全部地貌标注">地貌标注</button>
+    <button class="ghost mini" id="night-labels" type="button" aria-pressed="false"
+            aria-label="暗部标注" title="显示或隐藏暗部地貌标注" hidden>暗部</button>
     <label class="check inline label-density" title="控制画面中地貌名称的数量">
       <span>密度</span><input type="range" id="label-density" min="0" max="4" step="0.01" value="0.35" title="0–300%，最右为 MAX，双击恢复至 100%">
       <b id="density-value">35%</b>
@@ -117,31 +119,96 @@
 
 <main class="map-shell" id="map-shell">
   <aside class="panel layer-panel" id="map-left">
-    <section class="group">
-      <h2>显示设置 <span class="en">Display</span></h2>
-      <label class="field">
-        <span>投影</span>
-        <select id="projection" aria-label="地图模式">
-          <option value="observe" selected>相位模拟</option>
-          <option value="equirect">等距圆柱</option>
-          <option value="mercator">墨卡托</option>
-          <option value="globe">3D 球面</option>
-        </select>
-      </label>
-      <div class="field">
-        <span id="map-layer-label">底图</span>
-        <div class="segments" role="group" aria-labelledby="map-layer-label">
-          <button type="button" id="phase-toggle" aria-pressed="true" hidden>相位</button>
-          <button type="button" id="elevation-toggle" aria-pressed="false">仅高程</button>
+    <div class="info-tabs" id="left-tabs" role="tablist" aria-label="左栏设置">
+      <button class="tab" id="left-tab-observer" type="button" role="tab" aria-selected="true"
+              aria-controls="left-observer">观测信息</button>
+      <button class="tab" id="left-tab-display" type="button" role="tab" aria-selected="false"
+              aria-controls="left-display" tabindex="-1">显示设置</button>
+    </div>
+    <div id="left-observer" role="tabpanel" aria-labelledby="left-tab-observer">
+      <section class="group" id="observer-settings">
+        <div class="grid2 time-row">
+          <label>日期时间 <span class="en">Date and time</span>
+            <input id="when" type="datetime-local" step="60" min="1800-01-01T00:00" max="2200-12-31T23:59">
+          </label>
+          <label>时区 <span class="en">Time zone</span>
+            <span class="tz-field">
+              <i class="unit">UTC</i>
+              <input id="tz" type="text" value="+8" size="3"
+                     title="UTC 偏移，如 +8 或 +05:30">
+            </span>
+          </label>
         </div>
-      </div>
-      <label class="field" id="brightness-field" title="只调整影像亮度，不影响地貌标注">
-        <span>底图亮度</span>
-        <input id="base-brightness" type="range" min="0.4" max="2.4" step="0.05" value="1"
-               title="双击复位到 100%">
-      </label>
-      <div id="observation-display" hidden>
+        <div class="row time-nudge" id="time-nudges">
+          <button class="ghost mini" data-nudge="-1440" title="往前一天">-1d</button>
+          <button class="ghost mini" data-nudge="-60" title="往前一小时">-1h</button>
+          <button class="ghost mini" data-nudge="-1" title="往前一分钟">-1m</button>
+          <button class="ghost icon" id="time-now" title="把日期时间设为此刻">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M20.5 12a8.5 8.5 0 1 1-2.5-6" fill="none" stroke="currentColor"
+                    stroke-width="1.8" stroke-linecap="round"/>
+              <path d="M19 2.4v4.2h-4.2" fill="none" stroke="currentColor"
+                    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M12 7.6V12l3.1 1.9" fill="none" stroke="currentColor"
+                    stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+          </button>
+          <button class="ghost mini" data-nudge="1" title="往后一分钟">+1m</button>
+          <button class="ghost mini" data-nudge="60" title="往后一小时">+1h</button>
+          <button class="ghost mini" data-nudge="1440" title="往后一天">+1d</button>
+        </div>
+        <div class="grid2">
+          <label>纬度 °<span class="en">Latitude</span>
+            <input id="observer-lat" type="number" min="-90" max="90" step="0.1" value="39.9"
+                   title="正数北纬，负数南纬">
+          </label>
+          <label>经度 °<span class="en">Longitude</span>
+            <input id="observer-lon" type="number" min="-180" max="180" step="0.1" value="116.4"
+                   title="正数东经，负数西经">
+          </label>
+        </div>
+        <p class="ephemeris-error" id="ephemeris-error" role="status" hidden></p>
+      </section>
+
+      <details class="group" id="observation-readout">
+        <summary class="ephemeris-summary"><span id="body-info-title">行星信息</span> <span class="en">Ephemeris</span></summary>
+        <dl class="readout" id="planet-info">
+          <dt>站心距</dt><dd id="mi-distance">—</dd>
+          <dt>日心距</dt><dd id="mi-heliocentric">—</dd>
+          <dt>轨道速度</dt><dd id="mi-velocity">—</dd>
+          <dt>光行时</dt><dd id="mi-light">—</dd>
+          <dt>视直径</dt><dd id="mi-diameter">—</dd>
+          <dt>相位角</dt><dd id="mi-phase">—</dd>
+          <dt>照亮比例</dt><dd id="mi-illum">—</dd>
+          <dt>与太阳距角</dt><dd id="mi-elong">—</dd>
+          <dt title="GCRS 站心赤经">赤经</dt><dd id="mi-ra">—</dd>
+          <dt title="GCRS 站心赤纬">赤纬</dt><dd id="mi-dec">—</dd>
+          <dt>高度</dt><dd id="mi-alt">—</dd>
+          <dt>方位角</dt><dd id="mi-az">—</dd>
+          <dt>观测中心</dt><dd id="mi-subobserver">—</dd>
+          <dt>日下点</dt><dd id="mi-subsolar">—</dd>
+        </dl>
+      </details>
+    </div>
+    <div id="left-display" role="tabpanel" aria-labelledby="left-tab-display" hidden>
+      <section class="group">
         <label class="field">
+          <span>投影</span>
+          <select id="projection" aria-label="地图模式">
+            <option value="observe" selected>相位模拟</option>
+            <option value="equirect">等距圆柱</option>
+            <option value="mercator">墨卡托</option>
+            <option value="globe">3D 球面</option>
+          </select>
+        </label>
+        <div class="field">
+          <span id="map-layer-label">底图</span>
+          <div class="segments" role="group" aria-labelledby="map-layer-label">
+            <button type="button" id="phase-toggle" aria-pressed="true" hidden>相位</button>
+            <button type="button" id="elevation-toggle" aria-pressed="false">仅高程</button>
+          </div>
+        </div>
+        <label class="field" id="observation-display" hidden>
           <span>盘面朝向</span>
           <select id="orientation">
             <option value="north">天球北向上</option>
@@ -149,161 +216,98 @@
             <option value="planet-north" selected>行星北极向上</option>
           </select>
         </label>
-        <label class="field" id="darkside-field" title="模拟调亮未受日照的半球">
-          <span>暗部地照 <output id="darkside-value" for="darkside">0%</output></span>
-          <input id="darkside" type="range" min="0" max="0.5" step="0.005" value="0">
+        <label class="field" id="brightness-field" title="只调整影像亮度，不影响地貌标注">
+          <span>底图亮度</span>
+          <input id="base-brightness" type="range" min="0.4" max="2.4" step="0.05" value="1"
+                 title="双击复位到 100%">
         </label>
-        <label class="check inline" id="night-labels-field">
-          <input id="night-labels" type="checkbox">暗部标注
+        <label class="field" id="darkside-field" title="模拟调亮未受日照的半球" hidden>
+          <span>暗部地照 <output id="darkside-value" for="darkside">10%</output></span>
+          <input id="darkside" type="range" min="0" max="0.5" step="0.005" value="0.1">
         </label>
-      </div>
-      <div id="elevation-options" hidden>
-        <div class="elevation-data-row">
+        <div id="elevation-options" hidden>
+          <div class="elevation-data-row">
+            <label class="field">
+              <span>高程数据</span>
+              <select id="elevation-resolution">
+                <option value="high">较细采样</option>
+                <option value="low">较粗采样</option>
+              </select>
+            </label>
+            <button type="button" class="ghost mini" id="elevation-fill" aria-pressed="false">补缺</button>
+          </div>
+          <p id="elevation-sampling" class="sampling-info"></p>
+          <div class="field">
+            <span>高程范围</span>
+            <div class="segments" id="elevation-range" role="group" aria-label="高程范围">
+              <button type="button" data-value="global">全局</button>
+              <button type="button" data-value="view" title="随当前地图视野更新">当前视野</button>
+              <button type="button" data-value="manual" title="锁定或手动输入高程上下限">锁定</button>
+            </div>
+          </div>
+          <div class="elevation-ends">
+            <label title="颜色映射的最低高程，单位 km">最低 km
+              <input id="elevation-low" type="number" step="0.01" aria-label="最低高程（公里）">
+            </label>
+            <label title="颜色映射的最高高程，单位 km">最高 km
+              <input id="elevation-high" type="number" step="0.01" aria-label="最高高程（公里）">
+            </label>
+          </div>
+          <div class="elevation-range-track">
+            <i id="elevation-band"></i>
+            <input id="elevation-low-slider" type="range" step="0.01" aria-label="拖动最低高程">
+            <input id="elevation-high-slider" type="range" step="0.01" aria-label="拖动最高高程">
+          </div>
           <label class="field">
-            <span>高程数据</span>
-            <select id="elevation-resolution">
-              <option value="high">较细采样</option>
-              <option value="low">较粗采样</option>
+            <span>高程配色</span>
+            <select id="elevation-palette">
+              <option value="terrain">terrain</option>
+              <option value="gray" selected>gray</option>
+              <option value="thermal">thermal</option>
+              <option value="viridis">viridis</option>
+              <option value="cividis">cividis</option>
+              <option value="coolwarm">coolwarm</option>
             </select>
           </label>
-          <button type="button" class="ghost mini" id="elevation-fill" aria-pressed="false">补缺</button>
-        </div>
-        <p id="elevation-sampling" class="sampling-info"></p>
-        <div class="field">
-          <span>高程范围</span>
-          <div class="segments" id="elevation-range" role="group" aria-label="高程范围">
-            <button type="button" data-value="global">全局</button>
-            <button type="button" data-value="view" title="随当前地图视野更新">当前视野</button>
-            <button type="button" data-value="manual" title="锁定或手动输入高程上下限">锁定</button>
+          <div class="elevation-scale-row">
+            <button type="button" class="ghost mini" id="elevation-scale" aria-pressed="false" title="关闭时使用线性分布">对数</button>
+            <button type="button" class="ghost mini" id="elevation-invert" aria-pressed="true">反转配色</button>
           </div>
-        </div>
-        <div class="elevation-ends">
-          <label title="颜色映射的最低高程，单位 km">最低 km
-            <input id="elevation-low" type="number" step="0.01" aria-label="最低高程（公里）">
+          <label class="field" title="双击滑杆复位">
+            <span>对比度 <output id="elevation-contrast-value" for="elevation-contrast">100%</output></span>
+            <input id="elevation-contrast" type="range" min="0.25" max="3" step="0.01" value="1">
           </label>
-          <label title="颜色映射的最高高程，单位 km">最高 km
-            <input id="elevation-high" type="number" step="0.01" aria-label="最高高程（公里）">
+          <label class="field elevation-legend" title="拖动色标调节偏移，双击复位">
+            <span>颜色偏移 <output id="elevation-offset-value" for="elevation-offset">0%</output></span>
+            <input id="elevation-offset" type="range" min="-0.5" max="0.5" step="0.01" value="0">
+            <span class="elevation-legend-ends"><span id="elevation-min"></span><span id="elevation-max"></span></span>
           </label>
         </div>
-        <div class="elevation-range-track">
-          <i id="elevation-band"></i>
-          <input id="elevation-low-slider" type="range" step="0.01" aria-label="拖动最低高程">
-          <input id="elevation-high-slider" type="range" step="0.01" aria-label="拖动最高高程">
+      </section>
+
+      <section class="group" id="geometry-settings">
+        <h2 id="marks-toggle" role="button" tabindex="0" aria-pressed="true"
+            title="显示或隐藏全部几何标注">几何标注</h2>
+        <div class="mark-bar" id="mark-bar">
+          <label class="mark-chip" data-on="false" title="标注南北极点">
+            <input type="checkbox" id="mark-poles" checked>
+            <span>南北极</span>
+          </label>
+          <label class="mark-chip" data-on="false" title="标注赤道">
+            <input type="checkbox" id="mark-equator" checked>
+            <span>赤道</span>
+          </label>
+          <label class="mark-chip" data-on="false" title="标注 0° 经线">
+            <input type="checkbox" id="mark-meridian" checked>
+            <span>本初子午线</span>
+          </label>
+          <label class="mark-chip" data-on="false" title="经纬网与刻度">
+            <input type="checkbox" id="mark-graticule" checked>
+            <span>经纬网</span>
+          </label>
         </div>
-        <label class="field">
-          <span>高程配色</span>
-          <select id="elevation-palette">
-            <option value="terrain">terrain</option>
-            <option value="gray" selected>gray</option>
-            <option value="thermal">thermal</option>
-            <option value="viridis">viridis</option>
-            <option value="cividis">cividis</option>
-            <option value="coolwarm">coolwarm</option>
-          </select>
-        </label>
-        <div class="elevation-scale-row">
-          <button type="button" class="ghost mini" id="elevation-scale" aria-pressed="false" title="关闭时使用线性分布">对数</button>
-          <button type="button" class="ghost mini" id="elevation-invert" aria-pressed="true">反转配色</button>
-        </div>
-        <label class="field" title="双击滑杆复位">
-          <span>对比度 <output id="elevation-contrast-value" for="elevation-contrast">100%</output></span>
-          <input id="elevation-contrast" type="range" min="0.25" max="3" step="0.01" value="1">
-        </label>
-        <label class="field elevation-legend" title="拖动色标调节偏移，双击复位">
-          <span>颜色偏移 <output id="elevation-offset-value" for="elevation-offset">0%</output></span>
-          <input id="elevation-offset" type="range" min="-0.5" max="0.5" step="0.01" value="0">
-          <span class="elevation-legend-ends"><span id="elevation-min"></span><span id="elevation-max"></span></span>
-        </label>
-      </div>
-    </section>
-
-    <section class="group" id="observer-settings">
-      <h2>观测信息 <span class="en">Observer</span></h2>
-      <div class="grid2 time-row">
-        <label>日期时间 <span class="en">Date and time</span>
-          <input id="when" type="datetime-local" step="60" min="1800-01-01T00:00" max="2200-12-31T23:59">
-        </label>
-        <label>时区 <span class="en">Time zone</span>
-          <span class="tz-field">
-            <i class="unit">UTC</i>
-            <input id="tz" type="text" value="+8" size="3"
-                   title="UTC 偏移，如 +8 或 +05:30">
-          </span>
-        </label>
-      </div>
-      <div class="row time-nudge" id="time-nudges">
-        <button class="ghost mini" data-nudge="-1440" title="往前一天">-1d</button>
-        <button class="ghost mini" data-nudge="-60" title="往前一小时">-1h</button>
-        <button class="ghost mini" data-nudge="-1" title="往前一分钟">-1m</button>
-        <button class="ghost icon" id="time-now" title="把日期时间设为此刻">
-          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-            <path d="M20.5 12a8.5 8.5 0 1 1-2.5-6" fill="none" stroke="currentColor"
-                  stroke-width="1.8" stroke-linecap="round"/>
-            <path d="M19 2.4v4.2h-4.2" fill="none" stroke="currentColor"
-                  stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M12 7.6V12l3.1 1.9" fill="none" stroke="currentColor"
-                  stroke-width="1.8" stroke-linecap="round"/>
-          </svg>
-        </button>
-        <button class="ghost mini" data-nudge="1" title="往后一分钟">+1m</button>
-        <button class="ghost mini" data-nudge="60" title="往后一小时">+1h</button>
-        <button class="ghost mini" data-nudge="1440" title="往后一天">+1d</button>
-      </div>
-      <div class="grid2">
-        <label>纬度 °<span class="en">Latitude</span>
-          <input id="observer-lat" type="number" min="-90" max="90" step="0.1" value="39.9"
-                 title="正数北纬，负数南纬">
-        </label>
-        <label>经度 °<span class="en">Longitude</span>
-          <input id="observer-lon" type="number" min="-180" max="180" step="0.1" value="116.4"
-                 title="正数东经，负数西经">
-        </label>
-      </div>
-      <p class="ephemeris-error" id="ephemeris-error" role="status" hidden></p>
-    </section>
-
-    <details class="group" id="observation-readout">
-      <summary class="ephemeris-summary"><span id="body-info-title">行星信息</span> <span class="en">Ephemeris</span></summary>
-      <dl class="readout" id="planet-info">
-        <dt>站心距</dt><dd id="mi-distance">—</dd>
-        <dt>日心距</dt><dd id="mi-heliocentric">—</dd>
-        <dt>轨道速度</dt><dd id="mi-velocity">—</dd>
-        <dt>光行时</dt><dd id="mi-light">—</dd>
-        <dt>视直径</dt><dd id="mi-diameter">—</dd>
-        <dt>相位角</dt><dd id="mi-phase">—</dd>
-        <dt>照亮比例</dt><dd id="mi-illum">—</dd>
-        <dt>与太阳距角</dt><dd id="mi-elong">—</dd>
-        <dt title="GCRS 站心赤经">赤经</dt><dd id="mi-ra">—</dd>
-        <dt title="GCRS 站心赤纬">赤纬</dt><dd id="mi-dec">—</dd>
-        <dt>高度</dt><dd id="mi-alt">—</dd>
-        <dt>方位角</dt><dd id="mi-az">—</dd>
-        <dt>观测中心</dt><dd id="mi-subobserver">—</dd>
-        <dt>日下点</dt><dd id="mi-subsolar">—</dd>
-      </dl>
-    </details>
-
-    <section class="group" id="geometry-settings">
-      <h2 id="marks-toggle" role="button" tabindex="0" aria-pressed="true"
-          title="显示或隐藏全部几何标注">几何标注</h2>
-      <div class="mark-bar" id="mark-bar">
-        <label class="mark-chip" data-on="false" title="标注南北极点">
-          <input type="checkbox" id="mark-poles" checked>
-          <span>南北极</span>
-        </label>
-        <label class="mark-chip" data-on="false" title="标注赤道">
-          <input type="checkbox" id="mark-equator" checked>
-          <span>赤道</span>
-        </label>
-        <label class="mark-chip" data-on="false" title="标注 0° 经线">
-          <input type="checkbox" id="mark-meridian" checked>
-          <span>本初子午线</span>
-        </label>
-        <label class="mark-chip" data-on="false" title="经纬网与刻度">
-          <input type="checkbox" id="mark-graticule" checked>
-          <span>经纬网</span>
-        </label>
-      </div>
-    </section>
+      </section>
+    </div>
   </aside>
 
   <div class="map-splitter" id="split-left" role="separator" tabindex="0" aria-orientation="vertical"
@@ -312,6 +316,12 @@
   <section class="map-stage" id="map-stage">
     <canvas id="map-canvas" aria-label="行星地图"></canvas>
     <div class="map-loading" id="map-loading" role="status" hidden>载入底图…</div>
+    <div class="desktop-pack-alert" id="desktop-pack-alert" role="status" hidden></div>
+    <div class="desktop-pack-setup" id="desktop-pack-setup" hidden>
+      <p>导入离线数据包后，即可浏览三颗行星的底图与高程，并使用 JPL 星历。</p>
+      <button type="button" class="ghost" id="desktop-pack-setup-import">选择离线数据包</button>
+      <p class="hint" id="desktop-pack-setup-status" role="status" hidden></p>
+    </div>
     <button class="map-exit-fullscreen" id="map-exit-fullscreen" hidden>退出全屏</button>
     <div class="map-tooltip" id="map-tooltip" hidden></div>
     <div class="map-coords" id="map-coords">—</div>
@@ -354,14 +364,16 @@
       <section class="group" id="desktop-data" hidden>
         <h2>离线数据</h2>
         <dl class="facts">
+          <dt>数据包</dt><dd id="desktop-pack-active">—</dd>
           <dt>高程</dt><dd id="desktop-dem-active">—</dd>
           <dt>星历</dt><dd id="desktop-spk-active">—</dd>
         </dl>
         <div class="data-actions">
+          <button type="button" class="ghost mini" id="desktop-pack-import">导入离线数据包</button>
           <button type="button" class="ghost mini" id="desktop-dem-import" title="北向上、东经为正、以米为单位的全球等距圆柱 GeoTIFF">导入高程</button>
-          <button type="button" class="ghost mini" id="desktop-dem-reset" disabled>恢复内置高程</button>
+          <button type="button" class="ghost mini" id="desktop-dem-reset" disabled>恢复默认高程</button>
           <button type="button" class="ghost mini" id="desktop-spk-import" title="含太阳、地球、水星、金星和火星数据的 JPL .bsp">导入星历</button>
-          <button type="button" class="ghost mini" id="desktop-spk-reset" disabled>恢复内置星历</button>
+          <button type="button" class="ghost mini" id="desktop-spk-reset" disabled>恢复默认星历</button>
         </div>
         <p class="hint" id="desktop-data-status" role="status" hidden></p>
       </section>

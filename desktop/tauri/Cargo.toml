@@ -1,0 +1,27 @@
+[package]
+name = "planetphase"
+version = "0.3.0"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+base64 = "0.22"
+flate2 = "1"
+rfd = { version = "0.15", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tar = { version = "0.4", default-features = false }
+tauri = { version = "2.13", default-features = false, features = ["wry", "custom-protocol"] }
+tempfile = "3"
+tokio = { version = "1", features = ["sync", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+tauri-plugin-single-instance = "2"
+
+[profile.release]
+lto = true
+strip = true

@@ -16,11 +16,14 @@
   };
   const ELEVATION_PALETTES = ['terrain', 'gray', 'thermal', 'viridis', 'cividis', 'coolwarm'];
   const DEFAULT_ORIENTATION = 'planet-north';
+  const DEFAULT_DARKSIDE = 0.1;
   const DEFAULT_PROJECTION = 'observe';
   const DEFAULT_ELEVATION_STYLE = { palette: 'gray', reverse: true, scale: 'linear' };
   const emptySource = () => ({ key: '', pixels: null, bounds: null, pending: null, error: '' });
   const $ = (id) => document.getElementById(id);
   const desktop = window.planetsDesktop;
+  if (desktop) document.documentElement.dataset.desktop = '';
+  let labelScale = 1;
   const TILE = G.TILE_SIZE;
   const DISPLAY_MAX_ZOOM = 8;
   const MIN_ZOOM = -2;
@@ -47,7 +50,7 @@
     planetGeneration: 0,
     observation: {
       report: null, request: null, zoom: 1, x: 0, y: 0, phase: true,
-      orientation: DEFAULT_ORIENTATION, darkside: 0, nightLabels: false,
+      orientation: DEFAULT_ORIENTATION, darkside: DEFAULT_DARKSIDE, nightLabels: false,
     },
     elevation: {
       enabled: false, resolution: 'high', fill: true,
@@ -233,7 +236,7 @@
   function setLoading(text) {
     const node = $('map-loading');
     if (!node) return;
-    if (text) {
+    if (text && (!desktop || $('desktop-pack-setup').hidden)) {
       if (node.textContent !== text) node.textContent = text;
       node.hidden = false;
     } else {
@@ -614,7 +617,9 @@
         ? OBSERVATION_LAYERS[layer] : OBSERVATION_LAYERS.optical;
       const orientation = params.get('orientation');
       obs.orientation = ['north', 'zenith', 'planet-north'].includes(orientation) ? orientation : DEFAULT_ORIENTATION;
-      obs.darkside = clamp(Number(params.get('dark')) || 0, 0, 0.5);
+      const darkside = params.get('dark');
+      obs.darkside = darkside?.trim() && Number.isFinite(Number(darkside))
+        ? clamp(Number(darkside), 0, 0.5) : DEFAULT_DARKSIDE;
       obs.nightLabels = params.get('night') === '1';
     } else elevation.enabled = params.get('elevation') === '1';
     elevation.resolution = params.get('eres') === 'low' ? 'low' : 'high';
@@ -1228,7 +1233,7 @@
   function layoutLabel(row, camera, frame, occupied) {
     const text = featureLabel(row.feature);
     if (!text) return null;
-    const fontSize = state.font || (row.landmark || row.region ? 13.5 : row.apparentPx > 80 ? 12.5 : 11.5);
+    const fontSize = state.font || labelScale * (row.landmark || row.region ? 13.5 : row.apparentPx > 80 ? 12.5 : 11.5);
     const style = LINE_KINDS.has(row.kind) ? 'italic' : 'normal';
     const weight = row.selected || row.landmark || state.bold ? 650 : row.region ? 550 : 450;
     const font = `${style} ${weight} ${fontSize}px "PingFang SC", "Noto Sans SC", system-ui, sans-serif`;
@@ -2085,6 +2090,7 @@
   }
 
   function resize() {
+    if (desktop) labelScale = parseFloat(getComputedStyle(document.documentElement).fontSize) / 13;
     const rect = stage.getBoundingClientRect();
     const width = Math.max(1, rect.width);
     const height = Math.max(1, rect.height);
@@ -2131,8 +2137,8 @@
     $('observation-display').hidden = !active;
     $('phase-toggle').hidden = !active;
     $('map-layer-label').textContent = active ? '盘面' : '底图';
-    $('darkside-field').hidden = !phase || !PLANETS[state.planet].darkside;
-    $('night-labels-field').hidden = !phase;
+    $('darkside-field').hidden = !active || !phase || !PLANETS[state.planet].darkside;
+    $('night-labels').hidden = !active || !phase;
     $('elevation-options').hidden = !state.elevation.enabled;
     $('geometry-settings').hidden = active && phase;
     $('phase-toggle').setAttribute('aria-pressed', String(phase));
@@ -2140,7 +2146,7 @@
     $('orientation').value = obs.orientation;
     $('darkside').value = obs.darkside;
     $('darkside-value').value = formatNumber(obs.darkside * 100, 1) + '%';
-    $('night-labels').checked = obs.nightLabels;
+    $('night-labels').setAttribute('aria-pressed', String(obs.nightLabels));
     if (state.elevation.enabled) updateElevationControls();
   }
 
@@ -2491,6 +2497,12 @@
     if (!desktop) return;
     const dem = state.health?.dem;
     const spk = state.health?.ephemeris_kernel;
+    const pack = state.health?.offline_pack;
+    $('desktop-pack-active').textContent = pack || '未导入';
+    $('desktop-pack-setup').hidden = !state.health || Boolean(pack);
+    $('desktop-pack-setup-import').disabled = state.changingSource;
+    $('desktop-pack-import').disabled = state.changingSource;
+    if (!$('desktop-pack-setup').hidden) setLoading('');
     $('desktop-dem-active').textContent = dem ? dem.name : '—';
     $('desktop-spk-active').textContent = spk ? `${spk.name} · ${spk.start} 至 ${spk.end}` : '—';
     $('desktop-dem-import').disabled = state.changingSource;
@@ -2502,11 +2514,13 @@
   async function changeDesktopSource(operation) {
     if (state.changingSource) return;
     const planet = state.planet;
-    const status = $('desktop-data-status');
+    const isPack = operation === 'import-offline';
+    const status = $(isPack && !state.health?.offline_pack ? 'desktop-pack-setup-status' : 'desktop-data-status');
     const isDEM = operation.endsWith('-dem');
     state.changingSource = true;
     status.hidden = false;
-    status.textContent = operation.startsWith('import-') ? '等待文件选择和导入…' : '正在恢复内置数据…';
+    status.textContent = isPack ? '正在等待选择或解压数据包…'
+      : operation.startsWith('import-') ? '等待文件选择和导入…' : '正在恢复默认数据…';
     updateDesktopSources();
     try {
       const result = await desktop.changeSource(operation, planet);
@@ -2515,6 +2529,15 @@
         return;
       }
       if (result.error) throw new Error(result.error);
+      if (isPack) {
+        writeHash();
+        await switchPlanet(state.planet, readHash(), false);
+        status.hidden = true;
+        const message = $('desktop-data-status');
+        message.textContent = `已导入 ${result.name}`;
+        message.hidden = false;
+        return;
+      }
       if (!isDEM) {
         state.observation.report = null;
         updateReadout(null);
@@ -2528,7 +2551,7 @@
         await loadHealth();
         refreshElevationReadouts();
       }
-      status.textContent = operation.startsWith('import-') ? `已导入 ${result.name}` : '已恢复内置数据';
+      status.textContent = operation.startsWith('import-') ? `已导入 ${result.name}` : '已恢复默认数据';
     } catch (error) {
       status.textContent = `数据未切换。${error.message || error}`;
     } finally {
@@ -2542,6 +2565,10 @@
 
   function applyHealth(health) {
     state.health = health;
+    const variants = health.dem_variants;
+    if (!variants?.[state.elevation.resolution]?.version && variants?.low?.version) {
+      state.elevation.resolution = 'low';
+    }
     updateDisplayControls();
     updateDesktopSources();
     if (health.version && $('map-version')) $('map-version').textContent = health.version;
@@ -2556,7 +2583,18 @@
       $('data-max-zoom').textContent = '—';
       setLoading('底图缓存未生成');
     }
-    $('fact-color').textContent = formatResolution(health.color?.resolution_m);
+    if (desktop && health.offline_error) {
+      const alert = $('desktop-pack-alert');
+      alert.textContent = health.offline_error;
+      alert.hidden = false;
+    } else {
+      $('desktop-pack-alert').hidden = true;
+    }
+    const colorResolution = health.cache.available
+      ? Math.PI * health.radius_km * 1000 / (health.cache.tile_size * 2 ** health.cache.max_zoom)
+      : health.color?.resolution_m;
+    $('fact-color').textContent = formatResolution(colorResolution);
+    $('fact-color').title = health.color ? `源 ${formatResolution(health.color.resolution_m)}` : '';
     $('fact-dem').textContent = formatResolution(health.dem?.resolution_m);
     $('feature-count').textContent = `${formatNumber(health.feature_count, 0)} 个地貌`;
     const sourceBits = [];
@@ -2694,7 +2732,7 @@
     const body = PLANETS[planet];
     $('name-language').hidden = planet !== 'mars';
     setChoice('name-language', state.language);
-    document.title = body.name + '地图 · Planets';
+    document.title = body.name + '地图 · PlanetPhase';
     document.body.style.setProperty('--accent', body.accent);
     $('body-info-title').textContent = body.name + '信息';
     $('observation-readout').open = false;
@@ -2806,6 +2844,7 @@
 
   function bindEvents() {
     bindSidebar('left');
+    bindLeftTabs();
     const openRight = bindSidebar('right');
     if (desktop) {
       $('desktop-data-open').hidden = false;
@@ -2816,7 +2855,8 @@
         openRight();
       });
       for (const [id, operation] of [['dem-import', 'import-dem'], ['dem-reset', 'reset-dem'],
-        ['spk-import', 'import-spk'], ['spk-reset', 'reset-spk']]) {
+        ['spk-import', 'import-spk'], ['spk-reset', 'reset-spk'], ['pack-import', 'import-offline'],
+        ['pack-setup-import', 'import-offline']]) {
         $('desktop-' + id).addEventListener('click', () => changeDesktopSource(operation));
       }
     }
@@ -2855,7 +2895,7 @@
     $('elevation-offset').addEventListener('dblclick', () => changeElevationSetting('offset', 0));
     $('elevation-contrast').addEventListener('dblclick', () => changeElevationSetting('contrast', 1));
     $('darkside').addEventListener('input', (event) => changeObservationSetting('darkside', event.target.valueAsNumber));
-    $('night-labels').addEventListener('change', (event) => changeObservationSetting('nightLabels', event.target.checked));
+    $('night-labels').addEventListener('click', () => changeObservationSetting('nightLabels', !state.observation.nightLabels));
     for (const [id, key, event, convert] of [
       ['elevation-resolution', 'resolution', 'change', (n) => n.value],
       ['elevation-palette', 'palette', 'change', (n) => n.value],
@@ -3106,6 +3146,31 @@
     requestRender();
   }
 
+  function bindLeftTabs() {
+    const tabs = Array.from($('left-tabs').querySelectorAll('[role="tab"]'));
+    const select = (chosen) => {
+      for (const tab of tabs) {
+        const active = tab === chosen;
+        tab.setAttribute('aria-selected', String(active));
+        tab.tabIndex = active ? 0 : -1;
+        $(tab.getAttribute('aria-controls')).hidden = !active;
+      }
+      $('map-left').scrollTop = 0;
+    };
+    for (const tab of tabs) {
+      tab.addEventListener('click', () => select(tab));
+      tab.addEventListener('keydown', (event) => {
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        let next = tabs[1 - tabs.indexOf(tab)];
+        if (event.key === 'Home') next = tabs[0];
+        if (event.key === 'End') next = tabs[1];
+        select(next);
+        next.focus();
+      });
+    }
+  }
+
   function setTab(name) {
     const selection = name === 'selection';
     $('tab-selection').setAttribute('aria-pressed', String(selection));
@@ -3190,13 +3255,22 @@
       `${state.pointer.lon.toFixed(5)}, ${state.pointer.lat.toFixed(5)}`);
   }
 
-  function exportMap() {
+  async function exportMap() {
     try {
-      const link = document.createElement('a');
       const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-      link.download = `${state.planet}-map-${stamp}.png`;
-      link.href = canvas.toDataURL('image/png');
-      link.click();
+      const name = `${state.planet}-map-${stamp}.png`;
+      if (desktop?.savePNG) {
+        const image = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        if (!image) throw new Error('PNG 编码失败');
+        const result = await desktop.savePNG(name, image);
+        if (result.canceled) return;
+        if (result.error) throw new Error(result.error);
+      } else {
+        const link = document.createElement('a');
+        link.download = name;
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+      }
       setStatus('已导出 PNG');
     } catch (error) {
       setStatus('导出失败', true);
