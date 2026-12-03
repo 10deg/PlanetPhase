@@ -1,0 +1,39 @@
+{
+  "mercury": {
+    "979": "Caloris Planitia",
+    "14647": "Debussy",
+    "14644": "Hokusai",
+    "14653": "Rachmaninoff",
+    "14387": "Raditladi",
+    "14563": "Rembrandt",
+    "6052": "Tolstoj",
+    "6379": "Victoria Rupes"
+  },
+  "venus": {
+    "317": "Aphrodite Terra",
+    "1240": "Cleopatra",
+    "1525": "Diana Chasma",
+    "2733": "Ishtar Terra",
+    "3244": "Lakshmi Planum",
+    "3550": "Maat Mons",
+    "3766": "Maxwell Montes",
+    "5264": "Sacajawea Patera",
+    "5318": "Sapas Mons"
+  },
+  "mars": {
+    "14306": "Alba Mons",
+    "371": "Argyre Planitia",
+    "394": "Arsia Mons",
+    "417": "Ascraeus Mons",
+    "2071": "Gale",
+    "2432": "Hellas Planitia",
+    "2735": "Isidis Planitia",
+    "14300": "Jezero",
+    "4453": "Olympus Mons",
+    "4620": "Pavonis Mons",
+    "5796": "Syrtis Major Planum",
+    "5947": "Tharsis",
+    "6260": "Utopia Planitia",
+    "6288": "Valles Marineris"
+  }
+}

@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>行星地图 · Planets</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/map.css">
+</head>
+<body>
+<header class="map-header">
+  <div class="brand">
+    <div>
+      <h1>行星地图</h1>
+      <p>Planets</p>
+    </div>
+  </div>
+  <nav class="planet-nav" aria-label="行星">
+    <a href="/mercury" data-planet="mercury"><i></i>水星</a>
+    <a href="/venus" data-planet="venus"><i></i>金星</a>
+    <a href="/mars" data-planet="mars"><i></i>火星</a>
+  </nav>
+  <div class="map-label-bar" id="map-label-bar" data-collapsed="true">
+    <button class="ghost annotate" id="labels-toggle" aria-pressed="true"
+            title="显示或隐藏全部地貌标注">地貌标注</button>
+    <label class="check inline label-density" title="控制画面中地貌名称的数量">
+      <span>密度</span><input type="range" id="label-density" min="0" max="4" step="0.01" value="0.35" title="0–300%，最右为 MAX，双击恢复至 100%">
+      <b id="density-value">35%</b>
+    </label>
+    <button class="ghost mini" id="map-label-reset" title="恢复标注设置与分类开关">复位</button>
+    <button class="ghost mini disclosure" id="classes-toggle" aria-controls="annot-detail" aria-expanded="false"
+            aria-label="标注设置" title="标注设置"></button>
+  </div>
+
+  <div class="map-toolbar-end">
+    <form class="search" id="search-form" autocomplete="off">
+      <input id="search-input" type="search" placeholder="搜索地貌" aria-label="搜索地貌">
+      <button type="submit" aria-label="搜索" title="搜索"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 21l-5-5M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0z"/></svg></button>
+      <div class="search-results" id="search-results" hidden></div>
+    </form>
+
+    <div class="header-actions" aria-label="视图操作">
+      <div class="zoom-controls" role="group" aria-label="缩放">
+        <button id="zoom-out" aria-label="缩小" title="缩小">−</button>
+        <span id="zoom-label">1×</span>
+        <button id="zoom-in" aria-label="放大" title="放大">+</button>
+      </div>
+      <button id="fit" aria-label="全图" title="显示完整地图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5M9 9h6v6H9z"/></svg></button>
+      <button id="export-map" aria-label="导出 PNG" title="把当前视图保存为 PNG"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5"/></svg></button>
+    </div>
+
+    <button type="button" class="ghost mini" id="desktop-data-open" hidden>离线数据</button>
+
+    <div class="mobile-actions">
+      <button class="ghost mini" id="mobile-controls" aria-controls="map-left" aria-expanded="false">设置</button>
+      <button class="ghost mini" id="mobile-details" aria-controls="map-right" aria-expanded="false">详情</button>
+    </div>
+
+    <button class="ghost icon" id="map-fullscreen" aria-label="全屏" title="隐藏左右栏、顶栏和底栏，只留地图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/></svg></button>
+  </div>
+
+  <div class="annot-detail" id="annot-detail">
+    <div class="label-controls">
+      <div class="segments" id="name-language" role="group" aria-label="火星地名语言">
+        <button type="button" data-value="zh" aria-pressed="true">中文</button>
+        <button type="button" data-value="en" aria-pressed="false">English</button>
+        <button type="button" data-value="both" aria-pressed="false">中英</button>
+      </div>
+      <label class="check inline" title="地貌标注的字号；留空按窗口自动">字号 px
+        <input type="number" id="label-font" min="6" max="48" step="1" placeholder="自动">
+      </label>
+      <label class="check inline" title="地貌标注按分类自动着色">
+        <input type="checkbox" id="label-colour" checked>
+        <span>分类配色</span>
+      </label>
+      <label class="check inline">文字
+        <input type="color" id="text-color" value="#eef2ff">
+      </label>
+      <label class="check inline" title="文字描边设置">描边
+        <input type="color" id="text-stroke" value="#030509">
+        <input type="number" id="text-stroke-width" min="0" max="6" step="0.1" value="1.2">
+      </label>
+      <label class="check inline">
+        <input type="checkbox" id="text-bold">
+        <span>粗体</span>
+      </label>
+      <label class="check inline" title="按数据里的 outline 字段绘制地貌轮廓">
+        <input type="checkbox" id="outline-toggle" checked>
+        <span>轮廓</span>
+      </label>
+      <label class="check inline" title="按 diameter_km 画一个半透明范围圆">
+        <input type="checkbox" id="ring-toggle">
+        <span>直径圈</span>
+      </label>
+      <label class="check inline" title="沿可用的线状地貌轨迹排字">
+        <input type="checkbox" id="label-follow" checked>
+        <span>文字沿轮廓</span>
+      </label>
+      <label class="check inline" title="停用避让算法，允许标注重叠">
+        <input type="checkbox" id="label-overlap">
+        <span>停用避让</span>
+      </label>
+      <label class="check inline">
+        <input type="checkbox" id="scale-toggle" checked>
+        <span>标尺</span>
+      </label>
+    </div>
+    <div class="class-row">
+      <div class="class-bar" id="label-classes"></div>
+      <div class="class-actions">
+        <button class="ghost mini" id="classes-all">全选</button>
+        <button class="ghost mini" id="classes-none">全不选</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="map-shell" id="map-shell">
+  <aside class="panel layer-panel" id="map-left">
+    <section class="group">
+      <h2>显示设置 <span class="en">Display</span></h2>
+      <label class="field">
+        <span>投影</span>
+        <select id="projection" aria-label="地图模式">
+          <option value="observe" selected>相位模拟</option>
+          <option value="equirect">等距圆柱</option>
+          <option value="mercator">墨卡托</option>
+          <option value="globe">3D 球面</option>
+        </select>
+      </label>
+      <div class="field">
+        <span id="map-layer-label">底图</span>
+        <div class="segments" role="group" aria-labelledby="map-layer-label">
+          <button type="button" id="phase-toggle" aria-pressed="true" hidden>相位</button>
+          <button type="button" id="elevation-toggle" aria-pressed="false">仅高程</button>
+        </div>
+      </div>
+      <label class="field" id="brightness-field" title="只调整影像亮度，不影响地貌标注">
+        <span>底图亮度</span>
+        <input id="base-brightness" type="range" min="0.4" max="2.4" step="0.05" value="1"
+               title="双击复位到 100%">
+      </label>
+      <div id="observation-display" hidden>
+        <label class="field">
+          <span>盘面朝向</span>
+          <select id="orientation">
+            <option value="north">天球北向上</option>
+            <option value="zenith">天顶向上</option>
+            <option value="planet-north" selected>行星北极向上</option>
+          </select>
+        </label>
+        <label class="field" id="darkside-field" title="模拟调亮未受日照的半球">
+          <span>暗部地照 <output id="darkside-value" for="darkside">0%</output></span>
+          <input id="darkside" type="range" min="0" max="0.5" step="0.005" value="0">
+        </label>
+        <label class="check inline" id="night-labels-field">
+          <input id="night-labels" type="checkbox">暗部标注
+        </label>
+      </div>
+      <div id="elevation-options" hidden>
+        <div class="elevation-data-row">
+          <label class="field">
+            <span>高程数据</span>
+            <select id="elevation-resolution">
+              <option value="high">较细采样</option>
+              <option value="low">较粗采样</option>
+            </select>
+          </label>
+          <button type="button" class="ghost mini" id="elevation-fill" aria-pressed="false">补缺</button>
+        </div>
+        <p id="elevation-sampling" class="sampling-info"></p>
+        <div class="field">
+          <span>高程范围</span>
+          <div class="segments" id="elevation-range" role="group" aria-label="高程范围">
+            <button type="button" data-value="global">全局</button>
+            <button type="button" data-value="view" title="随当前地图视野更新">当前视野</button>
+            <button type="button" data-value="manual" title="锁定或手动输入高程上下限">锁定</button>
+          </div>
+        </div>
+        <div class="elevation-ends">
+          <label title="颜色映射的最低高程，单位 km">最低 km
+            <input id="elevation-low" type="number" step="0.01" aria-label="最低高程（公里）">
+          </label>
+          <label title="颜色映射的最高高程，单位 km">最高 km
+            <input id="elevation-high" type="number" step="0.01" aria-label="最高高程（公里）">
+          </label>
+        </div>
+        <div class="elevation-range-track">
+          <i id="elevation-band"></i>
+          <input id="elevation-low-slider" type="range" step="0.01" aria-label="拖动最低高程">
+          <input id="elevation-high-slider" type="range" step="0.01" aria-label="拖动最高高程">
+        </div>
+        <label class="field">
+          <span>高程配色</span>
+          <select id="elevation-palette">
+            <option value="terrain">terrain</option>
+            <option value="gray" selected>gray</option>
+            <option value="thermal">thermal</option>
+            <option value="viridis">viridis</option>
+            <option value="cividis">cividis</option>
+            <option value="coolwarm">coolwarm</option>
+          </select>
+        </label>
+        <div class="elevation-scale-row">
+          <button type="button" class="ghost mini" id="elevation-scale" aria-pressed="false" title="关闭时使用线性分布">对数</button>
+          <button type="button" class="ghost mini" id="elevation-invert" aria-pressed="true">反转配色</button>
+        </div>
+        <label class="field" title="双击滑杆复位">
+          <span>对比度 <output id="elevation-contrast-value" for="elevation-contrast">100%</output></span>
+          <input id="elevation-contrast" type="range" min="0.25" max="3" step="0.01" value="1">
+        </label>
+        <label class="field elevation-legend" title="拖动色标调节偏移，双击复位">
+          <span>颜色偏移 <output id="elevation-offset-value" for="elevation-offset">0%</output></span>
+          <input id="elevation-offset" type="range" min="-0.5" max="0.5" step="0.01" value="0">
+          <span class="elevation-legend-ends"><span id="elevation-min"></span><span id="elevation-max"></span></span>
+        </label>
+      </div>
+    </section>
+
+    <section class="group" id="observer-settings">
+      <h2>观测信息 <span class="en">Observer</span></h2>
+      <div class="grid2 time-row">
+        <label>日期时间 <span class="en">Date and time</span>
+          <input id="when" type="datetime-local" step="60" min="1800-01-01T00:00" max="2200-12-31T23:59">
+        </label>
+        <label>时区 <span class="en">Time zone</span>
+          <span class="tz-field">
+            <i class="unit">UTC</i>
+            <input id="tz" type="text" value="+8" size="3"
+                   title="UTC 偏移，如 +8 或 +05:30">
+          </span>
+        </label>
+      </div>
+      <div class="row time-nudge" id="time-nudges">
+        <button class="ghost mini" data-nudge="-1440" title="往前一天">-1d</button>
+        <button class="ghost mini" data-nudge="-60" title="往前一小时">-1h</button>
+        <button class="ghost mini" data-nudge="-1" title="往前一分钟">-1m</button>
+        <button class="ghost icon" id="time-now" title="把日期时间设为此刻">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M20.5 12a8.5 8.5 0 1 1-2.5-6" fill="none" stroke="currentColor"
+                  stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M19 2.4v4.2h-4.2" fill="none" stroke="currentColor"
+                  stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M12 7.6V12l3.1 1.9" fill="none" stroke="currentColor"
+                  stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <button class="ghost mini" data-nudge="1" title="往后一分钟">+1m</button>
+        <button class="ghost mini" data-nudge="60" title="往后一小时">+1h</button>
+        <button class="ghost mini" data-nudge="1440" title="往后一天">+1d</button>
+      </div>
+      <div class="grid2">
+        <label>纬度 °<span class="en">Latitude</span>
+          <input id="observer-lat" type="number" min="-90" max="90" step="0.1" value="39.9"
+                 title="正数北纬，负数南纬">
+        </label>
+        <label>经度 °<span class="en">Longitude</span>
+          <input id="observer-lon" type="number" min="-180" max="180" step="0.1" value="116.4"
+                 title="正数东经，负数西经">
+        </label>
+      </div>
+      <p class="ephemeris-error" id="ephemeris-error" role="status" hidden></p>
+    </section>
+
+    <details class="group" id="observation-readout">
+      <summary class="ephemeris-summary"><span id="body-info-title">行星信息</span> <span class="en">Ephemeris</span></summary>
+      <dl class="readout" id="planet-info">
+        <dt>站心距</dt><dd id="mi-distance">—</dd>
+        <dt>日心距</dt><dd id="mi-heliocentric">—</dd>
+        <dt>轨道速度</dt><dd id="mi-velocity">—</dd>
+        <dt>光行时</dt><dd id="mi-light">—</dd>
+        <dt>视直径</dt><dd id="mi-diameter">—</dd>
+        <dt>相位角</dt><dd id="mi-phase">—</dd>
+        <dt>照亮比例</dt><dd id="mi-illum">—</dd>
+        <dt>与太阳距角</dt><dd id="mi-elong">—</dd>
+        <dt title="GCRS 站心赤经">赤经</dt><dd id="mi-ra">—</dd>
+        <dt title="GCRS 站心赤纬">赤纬</dt><dd id="mi-dec">—</dd>
+        <dt>高度</dt><dd id="mi-alt">—</dd>
+        <dt>方位角</dt><dd id="mi-az">—</dd>
+        <dt>观测中心</dt><dd id="mi-subobserver">—</dd>
+        <dt>日下点</dt><dd id="mi-subsolar">—</dd>
+      </dl>
+    </details>
+
+    <section class="group" id="geometry-settings">
+      <h2 id="marks-toggle" role="button" tabindex="0" aria-pressed="true"
+          title="显示或隐藏全部几何标注">几何标注</h2>
+      <div class="mark-bar" id="mark-bar">
+        <label class="mark-chip" data-on="false" title="标注南北极点">
+          <input type="checkbox" id="mark-poles" checked>
+          <span>南北极</span>
+        </label>
+        <label class="mark-chip" data-on="false" title="标注赤道">
+          <input type="checkbox" id="mark-equator" checked>
+          <span>赤道</span>
+        </label>
+        <label class="mark-chip" data-on="false" title="标注 0° 经线">
+          <input type="checkbox" id="mark-meridian" checked>
+          <span>本初子午线</span>
+        </label>
+        <label class="mark-chip" data-on="false" title="经纬网与刻度">
+          <input type="checkbox" id="mark-graticule" checked>
+          <span>经纬网</span>
+        </label>
+      </div>
+    </section>
+  </aside>
+
+  <div class="map-splitter" id="split-left" role="separator" tabindex="0" aria-orientation="vertical"
+       aria-label="左栏宽度" aria-controls="map-left" data-side="left"></div>
+
+  <section class="map-stage" id="map-stage">
+    <canvas id="map-canvas" aria-label="行星地图"></canvas>
+    <div class="map-loading" id="map-loading" role="status" hidden>载入底图…</div>
+    <button class="map-exit-fullscreen" id="map-exit-fullscreen" hidden>退出全屏</button>
+    <div class="map-tooltip" id="map-tooltip" hidden></div>
+    <div class="map-coords" id="map-coords">—</div>
+    <div class="scale-bar" id="scale-bar">
+      <span id="scale-label"></span>
+      <i id="scale-rule"></i>
+    </div>
+  </section>
+
+  <div class="map-splitter" id="split-right" role="separator" tabindex="0" aria-orientation="vertical"
+       aria-label="右栏宽度" aria-controls="map-right" data-side="right"></div>
+
+  <aside class="panel info-panel" id="map-right">
+    <div class="info-tabs tabs" id="right-tabs">
+      <button class="tab" id="tab-selection" data-panel="selection" aria-pressed="true">选中对象</button>
+      <button class="tab" id="tab-settings" data-panel="settings" aria-pressed="false">其他设置</button>
+    </div>
+
+    <div class="info-tab-body" id="right-selection">
+      <div id="selection-info" class="selection-info empty">—</div>
+
+      <h2>位置</h2>
+      <dl class="facts" id="position-info">
+        <dt>经度</dt><dd id="fact-lon">—</dd>
+        <dt>纬度</dt><dd id="fact-lat">—</dd>
+        <dt>高程</dt><dd id="fact-elevation">—</dd>
+        <dt>缩放</dt><dd id="fact-zoom">—</dd>
+      </dl>
+
+      <h2>数据</h2>
+      <dl class="facts" id="data-info">
+        <dt>色彩底图</dt><dd id="fact-color">—</dd>
+        <dt>高程数据</dt><dd id="fact-dem">—</dd>
+        <dt>标注</dt><dd id="fact-features">—</dd>
+        <dt>底图缓存</dt><dd id="fact-cache">—</dd>
+      </dl>
+    </div>
+
+    <div class="info-tab-body" id="right-settings" hidden>
+      <section class="group" id="desktop-data" hidden>
+        <h2>离线数据</h2>
+        <dl class="facts">
+          <dt>高程</dt><dd id="desktop-dem-active">—</dd>
+          <dt>星历</dt><dd id="desktop-spk-active">—</dd>
+        </dl>
+        <div class="data-actions">
+          <button type="button" class="ghost mini" id="desktop-dem-import" title="北向上、东经为正、以米为单位的全球等距圆柱 GeoTIFF">导入高程</button>
+          <button type="button" class="ghost mini" id="desktop-dem-reset" disabled>恢复内置高程</button>
+          <button type="button" class="ghost mini" id="desktop-spk-import" title="含太阳、地球、水星、金星和火星数据的 JPL .bsp">导入星历</button>
+          <button type="button" class="ghost mini" id="desktop-spk-reset" disabled>恢复内置星历</button>
+        </div>
+        <p class="hint" id="desktop-data-status" role="status" hidden></p>
+      </section>
+      <section class="group">
+        <h2>标注数据 <span class="en">Catalogue</span></h2>
+        <dl class="facts">
+          <dt>文件</dt><dd id="data-features-file">—</dd>
+          <dt>数量</dt><dd id="data-features-count">—</dd>
+          <dt>分类</dt><dd id="data-features-classes">—</dd>
+          <dt>格式</dt><dd id="data-features-format">—</dd>
+        </dl>
+        <div class="data-actions">
+          <button class="ghost mini" id="features-refresh" title="重新读取地貌标注文件">刷新标注</button>
+        </div>
+        <div class="hint" id="features-error"></div>
+      </section>
+      <section class="group">
+        <h2>底图 <span class="en">Basemap</span></h2>
+        <dl class="facts">
+          <dt>服务</dt><dd id="data-service">—</dd>
+          <dt>瓦片</dt><dd id="data-tiles">—</dd>
+          <dt>最大层级</dt><dd id="data-max-zoom">—</dd>
+        </dl>
+      </section>
+    </div>
+
+    <div class="right-actions" id="right-actions">
+      <button id="copy-coords" title="复制鼠标所在位置的行星坐标">复制坐标</button>
+      <button id="clear-selection" title="取消当前选中的地貌">清除选中</button>
+      <button id="center-selection" title="把地图移到选中地貌">定位</button>
+    </div>
+  </aside>
+</main>
+
+<footer class="map-footer">
+  <span id="status" role="status">正在连接本地地图服务…</span>
+  <span id="source-label"></span>
+  <span id="feature-count"></span>
+  <span class="map-version" id="map-version">0.3.0</span>
+</footer>
+
+<script src="/static/geo.js"></script>
+<script src="/static/observation.js"></script>
+<script src="/static/labels.js"></script>
+<script src="/static/map.js"></script>
+</body>
+</html>

@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>金星相位 · Venus Phase</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/venus.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="planet" aria-hidden="true">♀</span>
+    <div>
+      <h1>金星相位</h1>
+      <p>Venus Phase</p>
+    </div>
+  </div>
+
+  <form class="search" id="search-form" autocomplete="off">
+    <input id="search-input" type="search" placeholder="搜索地貌" aria-label="搜索地貌">
+    <button type="submit" aria-label="搜索">搜索</button>
+    <div class="search-results" id="search-results" hidden></div>
+  </form>
+
+  <div class="top-actions">
+    <button class="ghost mini" id="fullscreen" title="隐藏两侧面板，只留盘面">全屏</button>
+  </div>
+</header>
+
+<main class="shell" id="shell">
+  <aside class="panel left">
+    <section class="group">
+      <h2>时间 <span class="en">Time</span></h2>
+      <div class="datetime-row">
+        <input id="when" type="datetime-local" step="60" aria-label="日期时间">
+      </div>
+      <div class="row time-row">
+        <label class="tz">时区 <input id="tz" type="number" inputmode="numeric" min="-14" max="14" step="1" value="8" title="整小时，带符号（+8 / -5）"></label>
+        <button class="ghost mini" id="now" title="把日期时间设为此刻">此刻</button>
+      </div>
+      <div class="nudge-row" id="nudges">
+        <button class="ghost mini" data-nudge="-1440" title="往前一天">-1d</button>
+        <button class="ghost mini" data-nudge="-60" title="往前一小时">-1h</button>
+        <button class="ghost mini" data-nudge="-10" title="往前十分钟">-10m</button>
+        <button class="ghost mini" data-nudge="10" title="往后十分钟">+10m</button>
+        <button class="ghost mini" data-nudge="60" title="往后一小时">+1h</button>
+        <button class="ghost mini" data-nudge="1440" title="往后一天">+1d</button>
+      </div>
+    </section>
+
+    <section class="group">
+      <h2>相位 <span class="en">Phase</span></h2>
+      <div class="illum">
+        <b id="illum-value">—</b>
+        <span id="apparition" class="tag">—</span>
+      </div>
+      <div class="illum-bar"><span id="illum-bar"></span></div>
+      <dl class="readout">
+        <dt>相位角</dt><dd id="phase-angle">—</dd>
+        <dt>视直径</dt><dd id="diameter">—</dd>
+        <dt>地心距</dt><dd id="distance">—</dd>
+        <dt>距角</dt><dd id="elongation">—</dd>
+        <dt>视星等</dt><dd id="magnitude">—</dd>
+        <dt>日下点</dt><dd id="subsolar">—</dd>
+      </dl>
+    </section>
+  </aside>
+
+  <section class="stage" id="stage">
+    <div class="disk-wrap" id="disk-wrap">
+      <img id="disk" alt="金星相位盘面" draggable="false">
+      <canvas id="labels" aria-label="金星地貌标注"></canvas>
+      <div class="disk-empty" id="loading">…</div>
+      <div class="label-tip" id="label-tip" hidden></div>
+    </div>
+    <div class="stage-foot">
+      <span id="utc-label">—</span>
+      <span id="texture-label">—</span>
+    </div>
+  </section>
+
+  <aside class="panel right">
+    <section class="group">
+      <h2>底图 <span class="en">Base</span></h2>
+      <div class="segmented" id="texture-toggle" role="group" aria-label="底图">
+        <button class="active" data-texture="color">彩色</button>
+        <button data-texture="elevation">高程</button>
+      </div>
+      <div class="elev-legend" id="elev-legend" hidden>
+        <span>−3</span><i></i><span>11 km</span>
+      </div>
+      <label class="density" title="整体提亮或压暗底图">亮度
+        <input id="brightness" type="range" min="0.4" max="1.8" step="0.05" value="1">
+        <b id="brightness-label">100%</b>
+      </label>
+      <label class="density dark" title="把未受照半球提亮，便于查看暗面地貌">暗面
+        <input id="dark-brightness" type="range" min="0" max="0.3" step="0.005" value="0.012">
+        <b id="dark-brightness-label">1.2%</b>
+      </label>
+    </section>
+
+    <section class="group">
+      <h2>地貌标注 <span class="en">Features</span></h2>
+      <label class="switch">
+        <input id="labels-toggle" type="checkbox" checked>
+        <span>显示标注</span>
+      </label>
+      <label class="switch">
+        <input id="subsolar-toggle" type="checkbox" checked>
+        <span>日下点</span>
+      </label>
+      <label class="switch" title="允许未受照半球的名称显示在暗面上">
+        <input id="dark-labels-toggle" type="checkbox">
+        <span>暗面标注</span>
+      </label>
+      <label class="density">密度 <input id="density" type="range" min="0.05" max="1" step="0.05" value="0.3">
+        <b id="density-label">30%</b>
+      </label>
+      <button class="ghost wide" id="classes-toggle" aria-expanded="false">类型 <span id="class-count"></span></button>
+      <div class="class-panel" id="class-panel" hidden></div>
+    </section>
+
+    <section class="group selected-group">
+      <h2>选中对象 <span class="en">Selected</span></h2>
+      <div class="selected-empty" id="selected-empty">—</div>
+      <div class="selected-card" id="selected-card" hidden>
+        <div class="selected-name" id="selected-name">—</div>
+        <div class="selected-kind" id="selected-kind">—</div>
+        <dl class="readout compact">
+          <dt>经度</dt><dd id="selected-lon">—</dd>
+          <dt>纬度</dt><dd id="selected-lat">—</dd>
+          <dt>直径</dt><dd id="selected-diameter">—</dd>
+          <dt>高程</dt><dd id="selected-elevation">—</dd>
+          <dt>可见</dt><dd id="selected-visible">—</dd>
+        </dl>
+        <button class="ghost mini" id="selected-clear">清除</button>
+      </div>
+    </section>
+  </aside>
+</main>
+
+<footer class="foot">
+  <span id="feature-total">—</span>
+  <span id="source-label">—</span>
+</footer>
+
+<script src="/static/projection.js"></script>
+<script src="/static/venus.js"></script>
+</body>
+</html>

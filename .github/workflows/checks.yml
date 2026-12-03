@@ -1,0 +1,33 @@
+name: Check atlas
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '24'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest -q
+      - run: |
+          node --check desktop/main.cjs
+          node --check desktop/preload.cjs
+          node --check web/map/map.js
+          node web/test_geo.js
+          node web/test_observation.js
+          node web/test_venus.js

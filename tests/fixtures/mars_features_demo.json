@@ -1,0 +1,74 @@
+{
+  "format": "mars-features",
+  "version": 1,
+  "body": "Mars",
+  "coordinate_system": {
+    "frame": "IAU Mars 2000",
+    "latitude_type": "planetocentric",
+    "longitude_direction": "east",
+    "longitude_range": [-180, 180],
+    "angle_unit": "degree",
+    "reference_radius_m": 3396190
+  },
+  "classes": [
+    {"id": "volcano", "name_zh": "火山", "name_en": "Volcano", "colour": "#e07a4f"},
+    {"id": "canyon", "name_zh": "峡谷", "name_en": "Canyon", "colour": "#e6b566"},
+    {"id": "basin", "name_zh": "盆地", "name_en": "Basin", "colour": "#86c5a6"},
+    {"id": "crater", "name_zh": "撞击坑", "name_en": "Crater", "colour": "#7fb2ff"},
+    {"id": "polar", "name_zh": "极区", "name_en": "Polar", "colour": "#c39bea"}
+  ],
+  "features": [
+    {
+      "id": "olympus-mons",
+      "name_zh": "奥林匹斯山",
+      "name_en": "Olympus Mons",
+      "lon": 226.2,
+      "lat": 18.65,
+      "kind": "Mons",
+      "class": "volcano",
+      "diameter_km": 600,
+      "elevation_m": 21229,
+      "aliases": ["Olympus", "奥林帕斯山"]
+    },
+    {
+      "id": "valles-marineris",
+      "name_zh": "水手号峡谷",
+      "name_en": "Valles Marineris",
+      "lon": 300.0,
+      "lat": -14.0,
+      "kind": "Vallis",
+      "class": "canyon",
+      "diameter_km": 4000
+    },
+    {
+      "id": "hellas-planitia",
+      "name_zh": "希腊平原",
+      "name_en": "Hellas Planitia",
+      "lon": 70.5,
+      "lat": -42.4,
+      "kind": "Planitia",
+      "class": "basin",
+      "diameter_km": 2300
+    },
+    {
+      "id": "gale-crater",
+      "name_zh": "盖尔撞击坑",
+      "name_en": "Gale Crater",
+      "lon": 137.4,
+      "lat": -5.4,
+      "kind": "Crater",
+      "class": "crater",
+      "diameter_km": 154
+    },
+    {
+      "id": "north-polar-cap",
+      "name_zh": "北极冠",
+      "name_en": "North Polar Cap",
+      "lon": 0.0,
+      "lat": 86.0,
+      "kind": "Polar",
+      "class": "polar",
+      "diameter_km": 1000
+    }
+  ]
+}

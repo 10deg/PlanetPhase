@@ -1,0 +1,8 @@
+{
+  "name": "planets-atlas",
+  "productName": "Planets",
+  "version": "0.3.0",
+  "private": true,
+  "description": "An offline atlas for Mercury, Venus and Mars",
+  "main": "desktop/main.cjs"
+}
