@@ -1,0 +1,491 @@
+/* The overview shares the atlas navigation, observer and left column. */
+.previewing #map-shell {
+  overflow: hidden;
+  grid-template-columns: clamp(226px, var(--map-left-width), 34vw) var(--ui-gap) minmax(0, 1fr);
+}
+.previewing #map-shell #map-left { display: flex !important; }
+.previewing #map-left > :not(.brand, .planet-nav, #preview-controls, #phase-index, #sky-index),
+.previewing #map-shell > :not(#map-left, #phase-preview),
+.previewing :is(.map-footer, #map-layout-reset) { display: none !important; }
+#phase-preview {
+  grid-area: 1 / 3;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap);
+  overflow: hidden;
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+}
+#preview-controls .map-window-head, #phase-index .map-window-head { cursor: auto; }
+#phase-index-toggle, #phase-index .map-window-head button { display: none; }
+#phase-index {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  --stats-pad: clamp(7px, 1.15vh, 12px);
+  --stats-gap: clamp(4px, .7vh, 8px);
+}
+#phase-index .map-window-head { border-bottom: 1px solid var(--line); }
+.phase-stats { padding: var(--stats-pad) 10px; font-size: 12px; }
+.phase-stats + .phase-stats { border-top: 1px solid var(--line); }
+.phase-stats header, .phase-stats h3 { display: flex; align-items: center; gap: 7px; }
+.phase-stats h3 { font-size: 13px; font-weight: 600; margin: 0; white-space: nowrap; }
+.phase-stats h3::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  background: #e3e8f4;
+  border-radius: 50%;
+}
+[data-stats-body=mercury] h3::before { background: #bcb2a3; }
+[data-stats-body=venus] h3::before { background: #ffe5b3; }
+[data-stats-body=mars] h3::before { background: #f99c78; }
+.phase-status { margin-left: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.phase-stats dl {
+  margin: var(--stats-gap) 0 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: baseline;
+  row-gap: var(--stats-gap);
+  white-space: nowrap;
+}
+.phase-stats dt { color: var(--ink-dim); }
+.phase-stats dt:nth-child(4n+3) { margin-left: 16px; }
+.phase-stats dd { margin: 0; text-align: right; }
+@media (max-height: 797px) {
+  #phase-index { --stats-pad: 7px; --stats-gap: 3px; }
+}
+@media (max-height: 712px) {
+  #phase-index { --stats-pad: 4px; --stats-gap: 2px; }
+  #phase-index:not([popover]) .map-window-head { display: none; }
+  .phase-stats { line-height: 1.35; }
+}
+#phase-index[popover]:not(:popover-open) { display: none; }
+#phase-index[popover] {
+  margin: auto;
+  width: min(344px, 94vw);
+  max-height: 90dvh;
+  overflow-y: auto;
+  padding: 0;
+  box-shadow: var(--ui-shadow);
+}
+#phase-index[popover]::backdrop { background: #0008; }
+#phase-index[popover] .map-window-head { position: sticky; top: 0; }
+#phase-index[popover] .map-window-head button { display: block; margin-left: auto; border: 0; padding: 0; width: 30px; height: 30px; }
+
+
+.preview-head, #preview-phase-tools, .phase-bar, .phase-zoom, .phase-map {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap);
+}
+.preview-head {
+  min-height: 38px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--window-radius);
+  background: var(--panel);
+}
+.phase-bar h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.preview-head label, .phase-status, .phase-slider {
+  color: var(--ink-dim);
+  font-size: 12px;
+}
+.preview-head label { white-space: nowrap; }
+.preview-head { flex: none; flex-wrap: wrap; }
+#preview-tabs { display: flex; gap: 3px; }
+#preview-phase-tools { flex: 1; }
+#preview-scale { margin-left: auto; }
+#preview-tabs button, #preview-scale, #preview-orientation, #preview-reset {
+  height: 29px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+#preview-tabs button { padding: 0 11px; font-size: 13px; color: var(--ink-dim); }
+#preview-tabs button[aria-selected=true], #preview-scale:has([value=angular]:checked) {
+  background: var(--accent-surface); color: var(--accent-ink); border-color: var(--accent-line);
+}
+#preview-observer, .phase-bar [data-action=expand], #preview-grid:not(.angular) .phase-fit { display: none; }
+#preview-grid.angular .phase-zoom output { color: var(--gold); }
+.phase-reticle {
+  display: block;
+  pointer-events: none;
+  position: absolute;
+  width: 32px;
+  height: 32px;
+  transform: translate(-50%, -50%);
+  background:
+    linear-gradient(#a2c8fe9c 20%, transparent 20% 80%, #a2c8fe9c 80%) center/1px 100% no-repeat,
+    linear-gradient(90deg, #a2c8fe9c 20%, transparent 20% 80%, #a2c8fe9c 80%) center/100% 1px no-repeat;
+}
+.preview-head select { padding: 3px 6px; margin-left: 5px; }
+#preview-reset { padding: 3px 8px; font-size: 12px; }
+#preview-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: var(--ui-gap);
+}
+.phase-card, #sky-outer {
+  --view-key: 28px;
+  --tool-key: 32px;
+  position: relative;
+  display: grid;
+  grid-template: "disc" minmax(0, 1fr) / minmax(0, 1fr);
+  border-radius: var(--window-radius);
+  border: 1px solid var(--line);
+  background: #020304;
+  overflow: hidden;
+  container-type: size;
+}
+.phase-card:focus-within { border-color: var(--accent-line); }
+.phase-bar {
+  position: absolute;
+  z-index: 1;
+  top: 7px;
+  left: 12px;
+  gap: 4px;
+  color: #eef1f7;
+  text-shadow: 0 1px 3px #000;
+  white-space: nowrap;
+}
+.phase-zoom {
+  grid-area: disc;
+  position: absolute;
+  bottom: 7px;
+  right: 8px;
+  gap: 0;
+  padding: 2px;
+}
+.phase-zoom, .phase-adjust {
+  border-radius: 8px;
+  background: #11151ae6;
+  border: 1px solid #ffffff14;
+}
+.phase-zoom output { min-width: 40px; text-align: center; font-size: 11px; color: #e1e6ef; }
+.phase-key {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--view-key);
+  height: var(--view-key);
+  padding: 0;
+  color: #b7c1ce;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.phase-icon {
+  display: block;
+  width: 19px;
+  height: 19px;
+  margin: auto;
+  pointer-events: none;
+}
+.phase-zoom [data-action] svg, .phase-info svg, .phase-bar svg { width: 17px; height: 17px; }
+@media (hover: hover) {
+  .phase-key:hover { background: #242a33; color: white; }
+}
+.phase-key:is([aria-pressed=true],[aria-expanded=true],.changed,:has(option:checked:not([value=""]))) {
+  color: var(--accent-ink);
+  background: var(--accent-surface);
+  border-color: var(--accent-line);
+}
+.phase-key[aria-busy=true] { color: var(--gold); }
+.phase-key:has(:focus-visible) { outline: 2px solid var(--accent); }
+.phase-map, .phase-fit { color: var(--accent); }
+.phase-map:not([href]) { opacity: .5; cursor: default; }
+.phase-adjust {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+}
+.phase-adjust .phase-key { width: var(--tool-key); height: var(--tool-key); }
+.phase-divider { background: #ffffff24; }
+.phase-adjust .phase-divider { width: 20px; height: 1px; margin: 2px 0; }
+.phase-zoom .phase-divider { width: 1px; height: 16px; margin: 0 4px; }
+.phase-compass select {
+  position: absolute;
+  inset: -1px;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
+  opacity: 0;
+  cursor: pointer;
+}
+.phase-compass::before {
+  content: "";
+  position: absolute;
+  bottom: 3px;
+  right: 3px;
+  border: 2.5px solid transparent;
+  border-right-color: currentColor;
+  border-bottom-color: currentColor;
+}
+.phase-control { position: relative; }
+.phase-slider, .phase-adjust .phase-key::after, .phase-zoom .phase-key::after {
+  position: absolute;
+  right: calc(100% + 12px);
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  border: 1px solid #ffffff29;
+  border-radius: 6px;
+  background: #15191ff5;
+  box-shadow: var(--ui-shadow);
+  color: #edf2fb;
+  white-space: nowrap;
+}
+.phase-zoom .phase-key::after {
+  inset: auto auto calc(100% + 10px) 50%;
+  transform: translateX(-50%);
+}
+@media (hover: hover) {
+  :is(.phase-adjust,.phase-zoom) .phase-key:not([title],[aria-expanded=true]):is(:hover,:focus-visible,:has(:focus-visible))::after {
+    content: attr(aria-label);
+    padding: 4px 8px;
+    font-size: 12px;
+    pointer-events: none;
+  }
+  :is(.phase-adjust,.phase-zoom) .phase-key[data-hint]:not([aria-expanded=true]):is(:hover,:focus-visible,:has(:focus-visible))::after {
+    content: attr(data-hint);
+  }
+}
+.phase-slider {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) 37px;
+  width: min(226px, 100cqw - 72px);
+  padding: 7px 10px;
+  gap: 8px;
+}
+.phase-slider input { margin: 0; min-width: 0; width: 100%; cursor: ew-resize; touch-action: none; }
+.phase-slider output { text-align: right; }
+.phase-disc {
+  grid-area: disc;
+  min-width: 0;
+  position: relative;
+  min-height: 0;
+  background: #020304;
+  cursor: grab;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.phase-disc:active { cursor: grabbing; }
+.phase-disc canvas {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  display: block;
+  width: min(100%, var(--span, 100%));
+  height: min(100%, var(--span, 100%));
+}
+/* On wider cards the toolbar fits beside the limb. On narrow cards
+   leave room for its six keys and the scale below the disc. */
+#preview-grid:not(.compact) .phase-disc, .phase-card.expanded .phase-disc {
+  margin-right: clamp(0px, 92cqh + 100px - 100cqw, var(--tool-key) + 10px);
+  margin-bottom: clamp(0px, 4 * var(--view-key) + 56px - 25cqw,
+                      var(--view-key) + 17px - 4cqh);
+}
+.phase-card[aria-busy] canvas { opacity: .6; }
+.phase-coords {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  padding: 2px 6px;
+  background: #080808d9;
+  color: var(--ink);
+  font-size: 11px;
+  border-radius: 4px;
+  pointer-events: none;
+}
+.phase-coords:empty { display: none; }
+.solar-pointer {
+  position: absolute;
+  top: 39px;
+  left: 9px;
+  width: 34px;
+  height: 34px;
+  pointer-events: none;
+  color: var(--gold);
+  filter: drop-shadow(0 1px 2px #000);
+}
+.solar-pointer svg { display: block; width: 100%; height: 100%; }
+#map-sun { width: 40px; height: 40px; top: 60px; left: 12px; }
+@media (max-width: 460px) {
+  #map-sun { width: 28px; height: 28px; }
+}
+.phase-labels { position: absolute; inset: 0; pointer-events: none; }
+.phase-labels button {
+  position: absolute;
+  pointer-events: auto;
+  height: 18px;
+  border: 0;
+  padding: 0;
+  background: #0004;
+  color: #e7f1ff;
+  font: 12px/18px system-ui, sans-serif;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px #000, 0 -1px 2px #000, 1px 0 2px #000, -1px 0 2px #000;
+}
+.phase-labels button::before {
+  content: "";
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  left: var(--dot-x);
+  top: var(--dot-y);
+  transform: translate(-50%,-50%);
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 1px #000b;
+}
+.phase-labels button:is(:hover, [aria-pressed=true]) { color: var(--gold); background: #151105dc; }
+.phase-info {
+  z-index: 1;
+  position: absolute;
+  grid-area: disc;
+  bottom: calc(var(--view-key) + 20px);
+  left: 7px;
+  max-width: min(310px, 100% - 62px);
+  padding: 8px 34px 8px 10px;
+  background: #111317f5;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--window-radius);
+  box-shadow: var(--ui-shadow);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  color: var(--ink-dim);
+}
+.phase-info.above { top: calc(var(--view-key) + 12px); bottom: auto; }
+.phase-info strong { color: var(--gold); font-size: 13px; }
+.phase-info button { position: absolute; right: 3px; top: 3px; padding: 0; width: 26px; height: 26px; }
+@container (max-width: 440px) and (height >= 235px) {
+  .phase-control:first-child .phase-slider { top: calc(100% + 10px); transform: none; }
+}
+@container (max-width: 650px) {
+  .preview-head { padding: 4px 5px; gap: 4px; justify-content: space-between; }
+  #preview-tabs button { font-size: 12px; padding-inline: 8px; }
+  #preview-phase-tools { gap: 4px; }
+}
+@container (510px <= width <= 650px) {
+  #preview-phase-tools label span { display: none; }
+}
+@container (width < 510px) {
+  #preview-phase-tools { display: contents; }
+  #preview-phase-tools label { flex: 1 1 54%; }
+  #preview-orientation { margin-left: 4px; }
+  #preview-tabs button, #preview-scale, #preview-orientation, #preview-reset { height: 30px; }
+}
+@container (max-width: 360px) {
+  .preview-head { padding-inline: 5px; }
+  .preview-head select { margin-left: 1px; padding-inline: 2px; }
+  #preview-tabs button { padding-inline: 5px; }
+}
+@media (max-width: 900px), (max-width: 950px) and (pointer: coarse) {
+  #phase-index-toggle { display: grid; width: 30px; height: 30px; padding: 0; place-items: center; }
+  #phase-index-toggle svg { width: 18px; height: 18px; }
+  .previewing #map-shell { display: flex; flex-direction: column; gap: var(--ui-gap); }
+  .previewing #map-left { position: static; width: auto; overflow: visible; flex: none; }
+  .previewing #map-left .brand, #preview-controls .map-window-head { display: none; }
+  .previewing #map-left .planet-nav { margin: 0; }
+  .previewing #map-left .planet-nav a { padding-block: 7px; }
+  #phase-preview { flex: 1 1 0; }
+  #preview-controls #map-observer {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(275px, 100%), 1fr));
+    align-items: end;
+    gap: 5px 12px;
+    padding: 8px;
+  }
+  #preview-controls .observer-row { margin: 0; }
+  #preview-controls .map-observer-time { grid-template-columns: minmax(0, 1fr) 64px; }
+  #preview-controls .time-nudge { display: grid; grid-template-columns: repeat(9, 1fr); gap: 3px; }
+  #preview-controls .time-nudge button { padding: 0; height: 27px; }
+  #preview-controls #ephemeris-error { grid-column: 1 / -1; margin: 0; }
+}
+
+/* A narrow or short screen still shows four live discs. Expanding a single
+   window makes its full controls accessible without moving the page. */
+#preview-grid.compact .phase-bar [data-action=expand] { display: grid; }
+#preview-grid.compact:has(.expanded) .phase-card:not(.expanded) { display: none; }
+#preview-grid.compact .phase-card.expanded { grid-area: 1 / 1 / -1 / -1; }
+.compact .phase-card:not(.expanded) :is(.phase-zoom, .phase-adjust) { display: none; }
+.compact .phase-card:not(.expanded) .phase-bar { gap: 0; top: 2px; left: 5px; }
+.compact .phase-card:not(.expanded) .phase-bar h3 { font-size: 12px; }
+.compact .phase-card:not(.expanded) .solar-pointer { width: 28px; height: 28px; left: auto; right: 2px; top: 2px; }
+.compact .phase-card:not(.expanded) .phase-coords { left: 2px; bottom: 2px; font-size: 10px; }
+@media (any-pointer: coarse) {
+  .phase-card { --view-key: 40px; --tool-key: 44px; }
+  .phase-card .solar-pointer { top: 48px; }
+  .phase-zoom .phase-icon, .phase-bar .phase-icon, .phase-info .phase-icon { width: 20px; height: 20px; }
+  .phase-adjust .phase-icon { width: 22px; height: 22px; }
+  .phase-compass select { font-size: 16px; }
+  .phase-slider { padding-block: 4px; }
+  html[data-ui] .phase-slider input[type=range] { height: 38px; }
+  .phase-info { padding-right: 46px; }
+  .phase-info button { width: 40px; height: 40px; }
+  #preview-tabs button, #preview-scale, #preview-orientation, #preview-reset, #phase-index-toggle {
+    min-height: 38px;
+    touch-action: manipulation;
+  }
+  #phase-index-toggle { min-width: 38px; }
+  #phase-index[popover] .map-window-head button { width: 40px; height: 40px; }
+}
+/* Use one row above a small disc, or two columns beside it in landscape. */
+@container (width < 185px) {
+  .angular.compact .phase-card:not(.expanded) .solar-pointer { top: auto; bottom: 2px; }
+}
+@container (aspect-ratio < 2/1) {
+  .compact .phase-card:not(.expanded) .phase-disc { margin-top: calc(var(--view-key) + 1px); }
+}
+@container (aspect-ratio >= 2/1) {
+  .compact .phase-card:not(.expanded) .phase-bar {
+    display: grid;
+    grid-template-columns: repeat(2, var(--view-key));
+    justify-items: center;
+  }
+}
+@container (width < 440px) and (height >= 235px) {
+  #preview-grid:not(.compact) .phase-disc, .phase-card.expanded .phase-disc {
+    margin-top: calc(var(--view-key) + 4px);
+    margin-right: clamp(0px, 92cqh + 55px - 100cqw, var(--tool-key) + 10px);
+  }
+}
+@container (440px <= width < 540px) and (height >= 320px) {
+  .phase-card.expanded .phase-disc { margin-top: 20px; }
+}
+@container (height < 235px) {
+  .phase-card.expanded .phase-adjust { flex-direction: row; }
+  .phase-card.expanded .phase-adjust .phase-divider { width: 1px; height: 18px; margin: 0 2px; }
+  .phase-card.expanded .phase-control:nth-child(2) .phase-slider {
+    right: calc(200% + 14px);
+  }
+  .phase-card.expanded .phase-slider { width: clamp(165px, 100cqw - 340px, 226px); }
+}
+@media (max-width: 900px) and (max-height: 682px), (max-width: 950px) and (pointer: coarse) and (max-height: 682px) {
+  .previewing #map-left { z-index: 2; }
+  #preview-controls { overflow: visible; position: relative; }
+  #preview-observer { display: block; width: 100%; height: 28px; color: var(--ink-dim); border: 0; }
+  #preview-observer::after { content: ' ▾'; }
+  #preview-observer[aria-expanded=false] ~ #map-observer { display: none; }
+  #preview-controls #map-observer {
+    position: absolute;
+    inset: 100% 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--window-radius);
+    box-shadow: var(--ui-shadow);
+  }
+}

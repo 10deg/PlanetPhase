@@ -4,6 +4,17 @@ import math
 
 import numpy as np
 from PIL import Image
+from marslib.raster import TiffRaster
+
+
+class LunarDEM(TiffRaster):
+    """CGI Moon Kit LDEM is centred on 0° and stores float heights in km."""
+
+    def read_row(self, row):
+        samples = super().read_row(row)
+        if self.sample_format != 3:
+            raise ValueError("CGI Moon Kit 的 ldem_64.tif 需为浮点千米高程")
+        return samples * 1000
 
 
 def check_global_dem(source):
@@ -75,3 +86,50 @@ class PackedDEM:
         if self.estimated[indices][present].any():
             result["source"] = "补缺高程"
         return result
+
+    def profile(self, start, end, radius_km, *, circle_km=None):
+        """Great-circle transect or concentric ring means on the displayed DEM."""
+        def vector(point):
+            lon, lat = np.deg2rad(point)
+            return np.array([math.cos(lon) * math.cos(lat), math.sin(lon) * math.cos(lat),
+                             math.sin(lat)])
+
+        center = vector(start)
+        if circle_km is None:
+            target = vector(end)
+            cosine = np.dot(center, target)
+            tangent = target - cosine * center
+            sine = np.linalg.norm(tangent)
+            if sine < 1e-12:
+                raise ValueError("请选取两个不同且不对跖的测量点")
+            arc = math.atan2(sine, cosine)
+            distance = np.linspace(0, arc * radius_km, 192)
+            directions = (tangent / sine)[None, :]
+        else:
+            east = np.cross([0, 0, 1], center)
+            norm = np.linalg.norm(east)
+            east = east / norm if norm > 1e-10 else np.array([1., 0., 0.])
+            north = np.cross(center, east)
+            angles = np.linspace(0, math.tau, 72, endpoint=False)[:, None]
+            directions = np.cos(angles) * north + np.sin(angles) * east
+            distance = np.linspace(0, circle_km, 160)
+        turn = distance[:, None, None] / radius_km
+        points = np.cos(turn) * center + np.sin(turn) * directions
+        lon = np.arctan2(points[..., 1], points[..., 0])
+        lat = np.arcsin(np.clip(points[..., 2], -1, 1))
+        cols = ((lon / math.tau + .5) * self.width).astype(int) % self.width
+        rows = np.minimum(self.height - 1, ((.5 - lat / math.pi) * self.height).astype(int))
+        raw = self.values[rows, cols]
+        # Missing pixels are neither sea level nor part of a ring's mean.
+        values = np.ma.masked_equal(raw.astype(float), 0)
+        heights = (values.mean(axis=1) - 32768) / 1000
+        if heights.count() < 2:
+            raise ValueError("测量区域高程缺测")
+        return {
+            "kind": "circle" if circle_km is not None else "line",
+            "distance_km": distance.round(6).tolist(),
+            "heights_km": heights.round(5).tolist(),
+            "min_km": float(heights.min()), "max_km": float(heights.max()),
+            "estimated": bool(self.estimated[rows, cols].any()),
+            "resolution_m": self.resolution_m,
+        }

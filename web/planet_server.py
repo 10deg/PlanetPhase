@@ -1,4 +1,4 @@
-"""Local HTTP service for the Mercury, Venus and Mars atlas."""
+"""Local HTTP service for the lunar and planetary atlas."""
 
 from __future__ import annotations
 
@@ -13,10 +13,14 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from planetlib.catalog import PLANETS
 from planetlib.mapdata import MapData, VERSION
+from planetlib.spk import EphemerisKernel
 
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "Planets/" + VERSION
+    # The browser reuses connections for the many small map tiles.
+    protocol_version = "HTTP/1.1"
+    timeout = 30
 
     def do_GET(self):
         path = urlsplit(self.path).path.rstrip("/")
@@ -38,7 +42,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.command != "HEAD":
                 self.wfile.write(result.content)
         except (BrokenPipeError, ConnectionResetError):
-            pass
+            self.close_connection = True
 
     do_HEAD = do_GET
 
@@ -48,6 +52,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class MapServer(ThreadingHTTPServer):
+    # A cold page requests scripts, CSS, ephemeris and up to eight tiles at once.
+    request_queue_size = 64
+
     def server_close(self):
         super().server_close()
         if hasattr(self, "atlas"):
@@ -60,6 +67,15 @@ def build_server(host="127.0.0.1", port=8770, kernel=ROOT / "kernels",
     server.verbose = verbose
     server.home_planet = home_planet
     server.atlas = MapData(kernel, data, cache)
+    spk = kernel / "de440s.bsp"
+    if spk.is_file():
+        try:
+            ephemeris = EphemerisKernel.open(spk)
+        except (OSError, ValueError) as error:
+            print(f"无法读取 {spk}，使用内置星历。{error}", file=sys.stderr)
+        else:
+            for planet in server.atlas.planets.values():
+                planet.ephemeris_kernel = ephemeris
     return server
 
 
@@ -73,6 +89,8 @@ def main():
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--home-planet", choices=PLANETS, help="open the selected planet in observation mode")
     args = parser.parse_args()
+    if not any((args.cache_dir / f"{key}_tiles.sqlite").is_file() for key in PLANETS):
+        print("尚未发现地图瓦片。请按 README 下载数据并运行 python tools/build_planet_cache.py，然后重启服务。", file=sys.stderr)
     with build_server(args.host, args.port, args.kernel_dir, args.data_dir, args.cache_dir,
                       args.verbose, args.home_planet) as server:
         print(f"Planets · http://{args.host}:{server.server_port}/", flush=True)

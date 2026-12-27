@@ -8,6 +8,12 @@ SOURCE = "Magellan / Pioneer Venus PDS TOPO (1°)"
 RESOLUTION_M = 105623.8
 
 
+def topo_path(kernel):
+    """Accept both the local archive name and the original PDS filename."""
+    local = kernel / FILENAME
+    return local if local.is_file() else kernel / "topo.dat"
+
+
 class VenusTopography:
     def __init__(self, path):
         self.path = path

@@ -4,7 +4,24 @@ from dataclasses import dataclass
 from typing import Optional
 
 MERCURY_TEXTURE_FILL = "Mercury_MESSENGER_BDR_1024.jpg"
-MERCURY_TEXTURE_FILL_SOURCE = "MESSENGER MDIS BDR（缺测区，1024×512）"
+JUPITER_TEXTURE = "jupiter-pia07782.jpg"
+MERCURY_TEXTURE_FILL_SOURCE = "MESSENGER MDIS BDR（缺测区）"
+# Downloadable inputs and their native sample spacing in metres.
+MERCURY_PRODUCTS = {
+    "bdr": ("Mercury_MESSENGER_MDIS_Basemap_BDR_Mosaic_Global_166m.tif", 166),
+    "enhanced": ("Mercury_MESSENGER_MDIS_Basemap_EnhancedColor_Mosaic_Global_665m.tif", 665),
+}
+# BDR only fills gaps in the two colour products. It is not a map layer.
+MERCURY_TEXTURES = {
+    "enhanced": MERCURY_PRODUCTS["enhanced"],
+    "synthetic": ("Mercury_Synthetic_MDIS_DEM.tif", 936),
+}
+TEXTURES = {
+    "moon": {},
+    "mercury": MERCURY_TEXTURES,
+    "venus": {"synthetic": ("Venus_Synthetic_Magellan_TOPO", 4642)},
+    "mars": {"synthetic": ("Mars_Synthetic_Viking_HRSC_MOLA", 326)},
+}
 DEM_WIDTHS = {"high": 4096, "low": 1024}
 
 
@@ -28,6 +45,8 @@ class Planet:
 
 
 PLANETS = {
+    "moon": Planet("月球", 1737.4, "lroc_color_16bit_srgb.tif", "ldem_64.tif", 4,
+                   "LRO LOLA", 399, 474, (-9200, 10800), True),
     "mercury": Planet("水星", 2439.4, "Mercury_MESSENGER_ClrMosaic_global_665m_v3.tif",
                       "Mercury_Messenger_USGS_DEM_Global_665m_v2.tif", 4,
                       "MESSENGER MDIS", 665, 665, (-6000, 5000), True),

@@ -1,0 +1,236 @@
+/* Interface only. Surface imagery, legends and feature colours belong to the views. */
+html[data-ui] {
+  color-scheme: dark;
+  --bg: #080808;
+  --panel: #121212;
+  --panel-head: #171717;
+  --panel-2: #242424;
+  --panel-hover: #303030;
+  --field-bg: #0c0c0c;
+  --line-soft: #232323;
+  --line: #303030;
+  --line-strong: #484848;
+  --ink: #ededed;
+  --ink-dim: #b1b1b1;
+  --faint: #999999;
+  --accent: #92baff;
+  --accent-ink: #c6dcff;
+  --accent-line: #527bb5;
+  --accent-surface: #203854;
+  --gold: #ffda85;
+  --gold-line: #aa823a;
+  --gold-surface: #352b1b;
+  --gold-hover: #4b391e;
+  --ui-radius: 5px;
+  --window-radius: 8px;
+  --ui-head: 34px;
+  --ui-padding: 10px;
+  --ui-gap: 6px;
+  --ui-body: 12px;
+  --ui-small: 11px;
+  --ui-title: 13px;
+  --ui-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --ui-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  --ui-shadow: 0 10px 32px #0007, 0 2px 6px #0004;
+  accent-color: var(--accent);
+  scrollbar-color: var(--line-strong) transparent;
+  scrollbar-width: thin;
+}
+
+html[data-ui] body {
+  font-family: var(--ui-font);
+  -webkit-font-smoothing: antialiased;
+}
+html[data-ui] :is(input, select, button, output, dd, time) {
+  font-variant-numeric: tabular-nums;
+}
+html[data-ui] :is(button, select, input:not([type=range], [type=color], [type=radio], [type=checkbox])) {
+  transition: color .12s ease, background-color .12s ease, border-color .12s ease;
+}
+html[data-ui] :is(input[type=text], input[type=number], input[type=date], input[type=time],
+    input[type=datetime-local], input[type=search], select) {
+  color: var(--ink);
+  background-color: var(--field-bg);
+  border-color: var(--line);
+  border-radius: var(--ui-radius);
+}
+html[data-ui] ::placeholder { color: var(--faint); opacity: 1; }
+html[data-ui] :is(button, a, input, select, summary, [tabindex]):focus-visible,
+html[data-ui] :is(.mark-chip, .switch-chip, .cls-chip, .workspace-state-toggle):has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+html[data-ui] :is(button, input, select):disabled { cursor: not-allowed; }
+html[data-ui] :is(.mark-chip, .switch-chip)[data-on="false"]:not(:has(input:disabled)) {
+  opacity: 1;
+  color: var(--ink-dim);
+  background: var(--field-bg);
+}
+html[data-ui] :is(.mark-chip, .switch-chip)[data-on="true"] {
+  color: var(--accent-ink);
+  border-color: var(--accent-line);
+  background: var(--accent-surface);
+}
+html[data-ui] :is(.mark-chip, .switch-chip):hover:not(:has(input:disabled)) {
+  border-color: var(--accent);
+}
+html[data-ui] :is(.workspace-panel-actions, .map-window-actions) > button:not(.cls-chip, .mini) {
+  border-radius: var(--ui-radius);
+}
+html[data-ui] :is(.workspace-heading, .map-window-head) .tabs .tab {
+  font-size: var(--ui-body);
+  letter-spacing: 0;
+}
+html[data-ui] :is(.workspace-heading, .map-window-head) .tabs .tab[aria-pressed="true"] {
+  color: var(--accent-ink);
+  border-bottom-color: var(--accent);
+}
+html[data-ui] :is(.workspace-observer-coordinates, .map-observer-position) > label {
+  color: var(--ink-dim);
+  font-size: var(--ui-small);
+}
+html[data-ui] :is(.workspace-observer-coordinates, .map-observer-position) input {
+  height: 27px;
+  font-size: var(--ui-body);
+}
+html[data-ui] .moon-mark {
+  display: block;
+  width: 26px;
+  height: 26px;
+}
+html[data-ui] .workspace-brand-mark {
+  display: block;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: #020304;
+}
+html[data-ui] :is(.workspace-brand, .brand h1) {
+  font-size: 15px;
+  line-height: 1.25;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+html[data-ui] :is(.app-version, .map-version) {
+  font: var(--ui-small)/1.3 var(--ui-mono);
+  color: var(--faint);
+}
+html[data-ui] :is(.workspace-control-popup, .workspace-menu, .search-results, .map-window-layer > .map-window) {
+  box-shadow: var(--ui-shadow);
+}
+html[data-ui] input[type="range"] {
+  appearance: none;
+  min-height: 15px;
+  height: 15px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+/* Focus the thumb without drawing a second pair of lines along the rail. */
+html[data-ui] input[type="range"]:focus { outline: none; }
+html[data-ui] input[type="range"]:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent);
+}
+html[data-ui] input[type="range"]:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent);
+}
+html[data-ui] input[type="range"]::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--accent) var(--ui-range, 0%), var(--line-strong) var(--ui-range, 0%));
+}
+html[data-ui] input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; height: 10px; margin-top: -3.5px; border-radius: 50%; background: var(--accent-ink); }
+html[data-ui] input[type="range"]::-moz-range-track { height: 3px; border-radius: 3px; background: var(--line-strong); }
+html[data-ui] input[type="range"]::-moz-range-progress { height: 3px; border-radius: 3px; background: var(--accent); }
+html[data-ui] input[type="range"]::-moz-range-thumb { width: 10px; height: 10px; border: 0; border-radius: 50%; background: var(--accent-ink); }
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui] body :is(button, input, select, .as-link) { transition: none; }
+}
+
+.moon-bar {
+  --bar-control: 30px;
+  position: relative;
+  min-width: 0;
+  min-height: 50px;
+  align-items: center;
+  gap: 7px 12px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--window-radius);
+  background: var(--panel);
+}
+.moon-bar .moon-product { display: grid; gap: 1px; }
+.moon-bar h1 { margin: 0; }
+.moon-bar .moon-wordmark {
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--faint);
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+html[data-ui] .moon-bar :is(.moon-commands, .header-actions, .map-label-bar) button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: var(--bar-control);
+  font-size: var(--ui-body);
+  white-space: nowrap;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  background: var(--panel-head);
+  color: var(--ink-dim);
+}
+html[data-ui] .moon-bar :is(.moon-commands, .header-actions, .map-label-bar) button:is([aria-pressed=true], [aria-expanded=true]) {
+  color: var(--accent-ink);
+  background: var(--accent-surface);
+  border-color: var(--accent-line);
+  box-shadow: none;
+}
+html[data-ui] .moon-bar :is(.moon-commands, .header-actions, .map-label-bar) button:enabled:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  background: var(--panel-hover);
+}
+/* Gold distinguishes the whole-image actions from the blue selection workflow. */
+html[data-ui] .col-actions #refresh:not(.aborting),
+html[data-ui] :is(#disk-save, #download, #sky-save, #curve-save, #naked-eye-save):not(:disabled, [aria-disabled=true]) {
+  color: var(--gold);
+  border-color: var(--gold-line);
+  background-color: var(--gold-surface);
+  font-weight: 600;
+}
+html[data-ui] .col-actions #refresh:not(.aborting):hover,
+html[data-ui] :is(#disk-save, #download, #sky-save, #curve-save, #naked-eye-save):hover:not(:disabled, [aria-disabled=true]) {
+  border-color: var(--gold);
+  background-color: var(--gold-hover);
+}
+html[data-ui] .moon-bar :is(#annotate, #labels-toggle)[aria-pressed="true"],
+html[data-ui] body:has(#eclipse-photo-hdr:checked) #eclipse-toggle[aria-pressed="true"],
+html[data-ui] :is(#map-measure, #measure-tool, #viewpoint)[aria-pressed="true"],
+html[data-ui] #map-display .switch-chip[data-on="true"]:has(#low-sun-static),
+html[data-ui] #label-classes .cls-chip[data-state="emphasis"] {
+  color: var(--gold);
+  border-color: var(--gold);
+  background: var(--gold-surface);
+  box-shadow: none;
+}
+@media (pointer: coarse) {
+  .moon-bar { --bar-control: 36px; }
+  html[data-ui] input[type="range"] { min-height: 26px; }
+  html[data-ui] input[type="range"]::-webkit-slider-thumb { width: 15px; height: 15px; margin-top: -6px; }
+  html[data-ui] input[type="range"]::-moz-range-thumb { width: 15px; height: 15px; }
+  html[data-ui] .moon-bar :is(.moon-commands, .header-actions, .map-label-bar) button { padding-inline: 6px; }
+  html[data-ui] :is(.workspace-panel-actions, .map-window-actions) .workspace-action,
+  html[data-ui] .map-window-actions .map-icon-button { width: 27px; height: 30px; }
+  html[data-ui] :is(.workspace-time-steps, .time-nudge) button { min-height: 30px; }
+  html[data-ui] .workspace-time-segment .workspace-icon { height: 21px; }
+}
+@media (max-width: 384px) {
+  /* Keep the text and disclosure arrows, omit only decorative icons. */
+  html[data-ui] .moon-bar :is(.moon-commands .workspace-text-icon, #labels-toggle svg) { display: none; }
+  html[data-ui] .moon-bar :is(.moon-commands, .map-label-bar) button { padding-inline: 4px; }
+}

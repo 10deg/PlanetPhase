@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from itertools import islice
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -11,24 +13,33 @@ from urllib.parse import parse_qs, urlsplit
 
 from dataclasses import dataclass
 from math import tau
+from PIL import Image
 
-from marslib.features import FeatureCatalogue
+from marslib.features import FeatureCatalogue, catalogue_path, read_catalogue
 from marslib.pyramid import TileStore
 from marslib.raster import TiffRaster
-from planetlib.catalog import DEM_WIDTHS, MERCURY_TEXTURE_FILL_SOURCE, PLANETS, dem_texture_path
-from planetlib.venus_topography import FILENAME as VENUS_TOPO_FILENAME
+from planetlib import __version__ as VERSION
+from planetlib.catalog import DEM_WIDTHS, JUPITER_TEXTURE, MERCURY_TEXTURE_FILL_SOURCE, TEXTURES, PLANETS, dem_texture_path
+from planetlib.venus_topography import topo_path
 from planetlib.venus_topography import SOURCE as VENUS_TOPO_SOURCE
 from planetlib.venus_topography import RESOLUTION_M, VenusTopography
-from planetlib.dem import PackedDEM
+from planetlib.dem import LunarDEM, PackedDEM
 
 ROOT = Path(__file__).resolve().parents[2]
-VERSION = "0.3.0"
 STATIC = ROOT / "web" / "map"
 STATIC_FILES = {name: "text/javascript; charset=utf-8"
-                for name in ("map.js", "geo.js", "observation.js", "labels.js")}
-STATIC_FILES["map.css"] = "text/css; charset=utf-8"
+                for name in ("map.js", "geo.js", "observation.js", "labels.js", "workspace.js",
+                             "map-tools.js", "preview.js", "sky-projection.js", "saturn.js",
+                             "sky.js", "feature-tags.js")}
+STATIC_FILES["sky.css"] = "text/css; charset=utf-8"
+STATIC_FILES["preview.css"] = STATIC_FILES["feature-tags.css"] = "text/css; charset=utf-8"
+STATIC_FILES["lunarmap.png"] = "image/png"
+STATIC_FILES[JUPITER_TEXTURE] = "image/jpeg"
+STATIC_FILES["moon-ui.css"] = STATIC_FILES["map.css"] = "text/css; charset=utf-8"
 TILE = re.compile(r"tile/([0-6])/(\d{1,3})/(\d{1,3})\.jpg")
 LANDMARKS = json.loads((ROOT / "data" / "landmarks.json").read_text(encoding="utf-8"))
+_PROMINENCE_FILE = catalogue_path(ROOT / "data" / "prominence.json")
+PROMINENCE = read_catalogue(_PROMINENCE_FILE) if _PROMINENCE_FILE.is_file() else {}
 
 
 def parse_number(args, name, default, lower, upper):
@@ -41,22 +52,70 @@ def parse_number(args, name, default, lower, upper):
     return value
 
 
+def observation_args(args, kernel):
+    from planetlib.observation import EPHEMERIS
+
+    lat = parse_number(args, "lat", 39.9, -90, 90)
+    lon = parse_number(args, "lon", 116.4, -180, 180)
+    height = parse_number(args, "height", 0, -12000, 100000)
+    offset = timezone(timedelta(hours=parse_number(args, "tz", 8, -14, 14)))
+    when = args.get("when", [""])[0]
+    try:
+        local = datetime.fromisoformat(when.replace("Z", "+00:00")) if when else datetime.now(offset)
+    except ValueError as error:
+        raise ValueError("无效的观测日期时间") from error
+    if local.tzinfo is None:
+        local = local.replace(tzinfo=offset)
+    if not 1800 <= local.year <= 2200:
+        raise ValueError("观测年份须在 1800 至 2200 之间")
+    utc = local.astimezone(timezone.utc)
+    if kernel:
+        kernel.check_date(utc)
+    source = str(kernel.path) if kernel else EPHEMERIS
+    return utc, lat, lon, height, source
+
+
+def _mercury_fill_source(cache):
+    if not cache.get("fallback_mtime_ns"):
+        return None
+    if not cache.get("reference"):
+        return MERCURY_TEXTURE_FILL_SOURCE
+    donor = "增强色" if cache["reference"] == TEXTURES["mercury"]["enhanced"][0] else "彩色"
+    return f"MESSENGER MDIS {donor}与 BDR（缺测区）"
+
+
 class PlanetMap:
-    def __init__(self, key, kernel, data, cache):
+    def __init__(self, key, kernel, data, cache, bundled_cache=None):
         self.key = key
         self.model = PLANETS[key]
-        self.features = FeatureCatalogue(data / f"{key}_features.json")
+        # A phase preview needs no feature catalogues. Both health() and
+        # catalogue() call reload() under the catalogue's lock before use.
+        self.features = FeatureCatalogue(data / f"{key}_features.json", lazy=True)
+        # Older HD packs have no lunar files. Prefer the installed base maps,
+        # then the small LROC/LOLA data distributed with the catalogue.
+        if key == "moon" and not (cache / "moon_tiles.sqlite").is_file() and bundled_cache:
+            cache = bundled_cache
+        self.lunar_base = data / "moon" if key == "moon" else None
         self.tiles = TileStore(cache / f"{key}_tiles.sqlite")
+        self.textures = {"color": self.tiles}
+        for variant in TEXTURES[key]:
+            name = f"{key}_{variant}_tiles.sqlite"
+            path = cache / name
+            # Older imported HD packs predate the extra built-in textures.
+            if bundled_cache and not path.is_file():
+                path = bundled_cache / name
+            self.textures[variant] = TileStore(path)
         self.cache = cache
         self.custom_dem = None
         self.ephemeris_kernel = None
         self.offline_pack = None
         self.offline_error = None
         self.packed_dem = None
-        self.color = self.open_raster(kernel / self.model.color)
+        # LROC is compressed and only decoded during cache construction.
+        self.color = None if key == "moon" else self.open_raster(kernel / self.model.color)
         self.dem = self.open_raster(kernel / self.model.dem)
         self.dem_fallback = None
-        fallback = kernel / VENUS_TOPO_FILENAME
+        fallback = topo_path(kernel)
         if key == "venus" and fallback.is_file():
             try:
                 self.dem_fallback = VenusTopography(fallback)
@@ -67,7 +126,8 @@ class PlanetMap:
         if not path.is_file():
             return None
         try:
-            return TiffRaster(path, radius_m=self.model.radius_km * 1000)
+            reader = LunarDEM if self.key == "moon" else TiffRaster
+            return reader(path, radius_m=self.model.radius_km * 1000)
         except (OSError, ValueError) as error:
             print(f"{path.name}: {error}", file=sys.stderr)
             return None
@@ -87,7 +147,10 @@ class PlanetMap:
 
     def dem_path(self, resolution, fill):
         directory = self.custom_dem.directory if self.custom_dem else self.cache
-        return dem_texture_path(directory, self.key, resolution, fill)
+        path = dem_texture_path(directory, self.key, resolution, fill)
+        if self.lunar_base and not self.custom_dem and resolution == "low" and not path.is_file():
+            return self.lunar_base / path.name
+        return path
 
     @property
     def fill_source(self):
@@ -103,18 +166,38 @@ class PlanetMap:
         low = self.dem_path("low", fill)
         return low if low.is_file() else self.cache / f"{self.key}_dem.png"
 
+    def dem_info(self, resolution, width):
+        path = self.dem_path(resolution, False)
+        version = self.texture_version(path)
+        if version:
+            # Read just the PNG header. Lite, HD and imported grids can have
+            # different sampling pitches even for the same resolution key.
+            with Image.open(path) as image:
+                width = image.width
+        return {
+            "width": width, "resolution_m": round(tau * self.model.radius_km * 1000 / width, 1),
+            "version": version,
+            "filled_version": self.texture_version(self.dem_path(resolution, True)) if self.fill_source else None,
+        }
+
     def health(self):
         self.features.reload()
         cache = self.tiles.info()
         cache.pop("path", None)
-        variants = {
-            resolution: {
-                "width": width, "resolution_m": round(tau * self.model.radius_km * 1000 / width, 1),
-                "version": self.texture_version(self.dem_path(resolution, False)),
-                "filled_version": self.texture_version(self.dem_path(resolution, True)) if self.fill_source else None,
-            }
-            for resolution, width in DEM_WIDTHS.items()
-        }
+        if self.lunar_base and not cache["available"] and (self.lunar_base / "0.jpg").is_file():
+            cache.update(available=True, max_zoom=0, tile_count=2, source=self.model.color,
+                         built_at=self.texture_version(self.lunar_base / "0.jpg"))
+        textures = {}
+        for variant, store in self.textures.items():
+            if variant == "color":
+                continue
+            info = store.info()
+            if info["available"]:
+                info.pop("path", None)
+                name, resolution = TEXTURES[self.key][variant]
+                textures[variant] = {"cache": info, "color": {"name": name, "resolution_m": resolution},
+                                     "color_fallback": _mercury_fill_source(info) if self.key == "mercury" else None}
+        variants = {level: self.dem_info(level, width) for level, width in DEM_WIDTHS.items()}
         color = self.describe(self.color)
         if not color and cache["available"]:
             color = {"name": self.model.color, "resolution_m": self.model.color_resolution_m}
@@ -128,8 +211,8 @@ class PlanetMap:
         return {
             "body": self.key, "name": self.model.name, "version": VERSION,
             "service": "planets", "radius_km": self.model.radius_km, "cache": cache,
-            "color": color, "dem": dem,
-            "color_fallback": MERCURY_TEXTURE_FILL_SOURCE if self.key == "mercury" and cache.get("fallback_mtime_ns") else None,
+            "color": color, "dem": dem, "textures": textures,
+            "color_fallback": _mercury_fill_source(cache) if self.key == "mercury" else None,
             "dem_fallback": VENUS_TOPO_SOURCE if self.fill_source else None,
             "dem_texture": self.texture_version(self.default_dem_path()), "dem_variants": variants,
             "relief_range_m": self.model.relief_range_m,
@@ -144,11 +227,73 @@ class PlanetMap:
         self.features.reload(force=reload)
         result = self.features.payload()
         landmarks = LANDMARKS[self.key]
+        scores = PROMINENCE.get(self.key, {})
         for feature in result["features"]:
             if landmarks.get(feature["id"]) == feature["name_en"]:
                 feature["priority"] = "landmark"
+            # A replacement catalogue may move a feature or reuse an ID.
+            entry = scores.get(feature["id"])
+            if entry and abs(entry[0] - feature["lon"]) < .0001 and abs(entry[1] - feature["lat"]) < .0001:
+                feature["contrast"], feature["relief"] = entry[2:]
         result["source"] = self.features.path.name
         return result
+
+    def preview_catalogue(self):
+        """On demand only. Omit polygons, aliases, source text and small secondary features."""
+        self.features.reload()
+        classes = {kind.id: kind for kind in self.features.classes()}
+        landmarks = LANDMARKS[self.key]
+        rows = self.features.features()
+        if not rows and self.features.error_count():
+            raise ValueError("当前天体的地貌目录不可用")
+        # The catalogue is already ordered by diameter. Keep landmarks first
+        # and use the atlas's default classes for the limited label budget.
+        labels = [f for f in rows if landmarks.get(f.id) == f.name_en]
+        others = (f for f in rows if landmarks.get(f.id) != f.name_en
+                  and f.cls in classes and classes[f.cls].default)
+        labels.extend(islice(others, max(0, 1800 - len(labels))))
+        return {
+            "classes": {key: item.label for key, item in classes.items()},
+            "features": [{
+                "id": f.id, "name_zh": f.name_zh, "name_en": f.name_en,
+                "lon": round(f.lon, 5), "lat": round(f.lat, 5), "class": f.cls,
+                "diameter_km": round(f.diameter_km, 2),
+                **({"label_center": f.label_center} if f.label_center else {}),
+            } for f in labels],
+        }
+
+    def grid(self, path):
+        version = self.texture_version(path)
+        if version is None:
+            return None
+        key = (path, version)
+        entry = self.packed_dem
+        if entry is None or entry[0] != key:
+            entry = (key, PackedDEM(path, self.model.radius_km))
+            self.packed_dem = entry
+        return entry[1]
+
+    def profile(self, args):
+        resolution = args.get("resolution", ["high"])[0]
+        fill = args.get("fill", ["0"])[0]
+        if resolution not in DEM_WIDTHS or fill not in ("0", "1"):
+            raise ValueError("无效的高程分辨率或补缺选项")
+        start = (parse_number(args, "lon", None, -180, 180),
+                 parse_number(args, "lat", None, -90, 90))
+        radius = self.model.radius_km
+        circle = None
+        end = None
+        if args.get("kind") == ["circle"]:
+            circle = parse_number(args, "radius", None, 0.001, math.pi * radius)
+        elif args.get("kind") == ["line"]:
+            end = (parse_number(args, "lon2", None, -180, 180),
+                   parse_number(args, "lat2", None, -90, 90))
+        else:
+            raise ValueError("无效的测量类型")
+        grid = self.grid(self.dem_path(resolution, fill == "1"))
+        if grid is None:
+            raise ValueError("当前分辨率的高程缓存尚未生成")
+        return grid.profile(start, end, radius, circle_km=circle)
 
     def point(self, args):
         lon = parse_number(args, "lon", None, -180, 180)
@@ -158,15 +303,9 @@ class PlanetMap:
         if self.dem and not self.custom_dem:
             sample = self.dem.elevation(lon, lat, radius)
         else:
-            path = self.default_dem_path()
-            version = self.texture_version(path)
-            key = (path, version)
-            if version is not None:
-                entry = self.packed_dem
-                if entry is None or entry[0] != key:
-                    entry = (key, PackedDEM(path, self.model.radius_km))
-                    self.packed_dem = entry
-                sample = entry[1].elevation(lon, lat, radius)
+            grid = self.grid(self.default_dem_path())
+            if grid is not None:
+                sample = grid.elevation(lon, lat, radius)
         if sample is None and self.fill_source:
             value = round(float(self.fill_source.sample(lon, lat)), 1)
             sample = {
@@ -177,27 +316,32 @@ class PlanetMap:
         return {"lon": lon, "lat": lat, "elevation": sample}
 
     def ephemeris(self, args):
-        from planetlib.observation import observe
+        from planetlib.observation import lunar_phase, observe
 
-        lat = parse_number(args, "lat", 39.9, -90, 90)
-        lon = parse_number(args, "lon", 116.4, -180, 180)
-        offset = timezone(timedelta(hours=parse_number(args, "tz", 8, -14, 14)))
-        when = args.get("when", [""])[0]
-        try:
-            local = datetime.fromisoformat(when.replace("Z", "+00:00")) if when else datetime.now(offset)
-        except ValueError as error:
-            raise ValueError("无效的观测日期时间") from error
-        if local.tzinfo is None:
-            local = local.replace(tzinfo=offset)
-        if not 1800 <= local.year <= 2200:
-            raise ValueError("观测年份须在 1800 至 2200 之间")
-        utc = local.astimezone(timezone.utc)
         kernel = self.ephemeris_kernel
+        utc, lat, lon, height, source = observation_args(args, kernel)
+        report = dict(observe(self.key, utc, lat, lon, source, height_m=height))
         if kernel:
-            kernel.check_date(utc)
-            report = observe(self.key, utc, lat, lon, str(kernel.path))
-            return {**report, "ephemeris": kernel.name}
-        return observe(self.key, utc, lat, lon)
+            report["ephemeris"] = kernel.name
+        if self.key == "moon" and args.get("preview") != ["1"]:
+            report["lunar"] = lunar_phase(utc, source, report["geocentric"]["illuminated"],
+                                         kernel.start if kernel else None)
+        if args.get("events") == ["1"]:
+            from planetlib.events import passage
+            refraction = args.get("refraction", ["1"])[0]
+            if refraction not in ("0", "1"):
+                raise ValueError("无效的大气折射设置")
+            midnight = utc.replace(hour=0, minute=0, second=0, microsecond=0)
+            if kernel and (midnight - timedelta(days=2) < kernel.start
+                           or midnight + timedelta(days=3) >= kernel.end):
+                report["events_error"] = "星历覆盖不足，无法计算完整升落周期"
+            else:
+                report["events"] = passage(
+                    self.key, utc, lat, lon, height, source,
+                    limb=args.get("limb", ["upper_limb"])[0],
+                    transit=args.get("transit", ["meridian"])[0],
+                    refraction=refraction == "1")
+        return report
 
     def close(self):
         for raster in (self.color, self.dem):
@@ -234,19 +378,37 @@ def file_resource(path, media_type, cache_control="no-cache"):
 class MapData:
     """Resolve atlas URLs without depending on a network transport."""
 
-    def __init__(self, kernel, data, cache):
-        self.planets = {key: PlanetMap(key, kernel, data, cache) for key in PLANETS}
+    def __init__(self, kernel, data, cache, bundled_cache=None):
+        self.planets = {key: PlanetMap(key, kernel, data, cache, bundled_cache) for key in PLANETS}
+        self.jupiter_texture = STATIC / JUPITER_TEXTURE
+        if (kernel / "PIA07782.jpg").is_file():
+            self.jupiter_texture = kernel / "PIA07782.jpg"
+        elif (cache / JUPITER_TEXTURE).is_file():
+            self.jupiter_texture = cache / JUPITER_TEXTURE
+        elif bundled_cache and (bundled_cache / JUPITER_TEXTURE).is_file():
+            self.jupiter_texture = bundled_cache / JUPITER_TEXTURE
 
     def get(self, target):
         url = urlsplit(target)
         path = url.path.rstrip("/")
         try:
-            if not path or path[1:] in PLANETS:
+            if not path or path in ("/preview", "/sky") or path[1:] in PLANETS:
                 return file_resource(STATIC / "index.html", "text/html; charset=utf-8")
+            if path == "/api/sky":
+                from planetlib.observation import sky_positions
+
+                # The desktop worker installs the same ephemeris on all maps.
+                kernel = self.planets["moon"].ephemeris_kernel
+                utc, lat, lon, height, source = observation_args(parse_qs(url.query), kernel)
+                return json_resource(sky_positions(utc, lat, lon, source, height_m=height))
+            if path in ("/api/moon/phase", "/api/moon/map"):
+                action = "ephemeris" if path.endswith("/phase") else "health"
+                return self.api(self.planets["moon"], action, parse_qs(url.query))
             if path == "/favicon.svg":
                 return file_resource(STATIC / "favicon.svg", "image/svg+xml")
             if path.startswith("/static/") and path[8:] in STATIC_FILES:
-                return file_resource(STATIC / path[8:], STATIC_FILES[path[8:]])
+                asset = path[8:]
+                return file_resource(self.jupiter_texture if asset == JUPITER_TEXTURE else STATIC / asset, STATIC_FILES[asset])
             parts = path.split("/", 4)
             if len(parts) == 5 and parts[1:3] == ["api", "map"] and parts[3] in self.planets:
                 return self.api(self.planets[parts[3]], parts[4], parse_qs(url.query))
@@ -261,7 +423,11 @@ class MapData:
         if action == "health":
             return json_resource(planet.health())
         if action == "features":
+            if args.get("preview") == ["1"]:
+                return json_resource(planet.preview_catalogue())
             return json_resource(planet.catalogue(args.get("reload") == ["1"]))
+        if action == "profile":
+            return json_resource(planet.profile(args))
         if action == "point":
             return json_resource(planet.point(args))
         if action == "ephemeris":
@@ -281,9 +447,16 @@ class MapData:
             return file_resource(path, "image/png", cache)
         match = TILE.fullmatch(action)
         if match:
-            tile = planet.tiles.tile(*(int(part) for part in match.groups()))
+            store = planet.textures.get(args.get("texture", ["color"])[0])
+            if store is None:
+                return json_resource({"error": "无效的纹理来源"}, 404)
+            z, x, y = map(int, match.groups())
+            tile = store.tile(z, x, y)
             if tile:
-                return Resource(tile, "image/jpeg", cache_control=cache)
+                webp = tile[:4] == b"RIFF" and tile[8:12] == b"WEBP"
+                return Resource(tile, "image/webp" if webp else "image/jpeg", cache_control=cache)
+            if planet.lunar_base and not store.available and z == y == 0 and x < 2:
+                return file_resource(planet.lunar_base / f"{x}.jpg", "image/jpeg", cache)
         return json_resource({"error": "未找到请求的地图数据"}, 404)
 
     def close(self):

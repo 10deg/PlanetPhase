@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from planetlib import __version__ as VERSION
+
 __all__ = [
     "ROOT",
     "KERNEL_DIR",
@@ -48,8 +50,6 @@ MAX_ZOOM = 6
 
 #: Mars reference sphere used by both source products (IAU 2000 sphere).
 MARS_RADIUS_M = 3_396_190.0
-
-VERSION = "0.1.0"
 
 
 def kernel_dir() -> Path:

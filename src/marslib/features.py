@@ -1,10 +1,4 @@
-"""Surface-feature catalogue for the Mars map.
-
-The map never invents a name or a position.  Everything it draws comes from
-``data/mars_features.json``, a small JSON document that is deliberately plain:
-a list of classes for the switches and a list of features with a lon/lat, a
-name and an optional outline.  The file is empty by design in this checkout;
-the format is documented in ``data/README.md``.
+"""Planetary surface-feature catalogues stored as plain or XZ-compressed JSON.
 
 The loader is forgiving about key spelling (a future catalogue may come from a
 Gazetteer export) and strict about coordinates: a feature without a finite
@@ -14,6 +8,7 @@ lon/lat is skipped and reported, rather than silently pinned to (0, 0).
 from __future__ import annotations
 
 import json
+import lzma
 import math
 import re
 import threading
@@ -110,6 +105,8 @@ class Feature:
     elevation_m: Optional[float] = None
     outline: Any = None
     outline_source: str = ""
+    label_center: Optional[dict] = None
+    origin: str = ""
 
     @property
     def name(self) -> str:
@@ -132,6 +129,8 @@ class Feature:
             "elevation_m": self.elevation_m,
             "outline": self.outline,
             "outline_source": self.outline_source,
+            **({"label_center": self.label_center} if self.label_center else {}),
+            **({"origin": self.origin} if self.origin else {}),
         }
 
 
@@ -155,13 +154,25 @@ def _class_from_dict(raw: dict, index: int, declared: bool) -> FeatureClass:
     )
 
 
+def catalogue_path(path):
+    path = Path(path)
+    packed = path.with_suffix(path.suffix + ".xz")
+    return packed if not path.is_file() and packed.is_file() else path
+
+
+def read_catalogue(path):
+    opener = lzma.open if path.suffix == ".xz" else open
+    with opener(path, "rt", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
 class FeatureCatalogue:
     """A reloadable catalogue backed by one JSON file."""
 
-    def __init__(self, path: Path | str):
-        self.path = Path(path)
+    def __init__(self, path: Path | str, *, lazy=False):
+        self.path = catalogue_path(path)
         self._lock = threading.RLock()
-        self._mtime = None
+        self._mtime = -1  # None specifically represents a missing file.
         self._features: List[Feature] = []
         self._classes: List[FeatureClass] = []
         self._errors: List[str] = []
@@ -169,7 +180,8 @@ class FeatureCatalogue:
         self._crs = {}
         self._format = "mars-features"
         self._version = 1
-        self.reload(force=True)
+        if not lazy:
+            self.reload(force=True)
 
     # -- loading --------------------------------------------------------
     def _read(self) -> Tuple[dict, List[Feature]]:
@@ -178,7 +190,7 @@ class FeatureCatalogue:
         except OSError:
             return {}, []
         try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            raw = read_catalogue(self.path)
         except Exception as error:
             raise ValueError(f"{self.path.name}: {error}") from error
         self._mtime = stat.st_mtime_ns
@@ -287,6 +299,12 @@ class FeatureCatalogue:
                 if isinstance(aliases, str):
                     aliases = [aliases]
                 aliases = [_text(alias) for alias in aliases if _text(alias)]
+                center = item.get("label_center")
+                display = None
+                if isinstance(center, dict):
+                    x, y = _number(center.get("lon")), _number(center.get("lat"))
+                    if x is not None and y is not None and -90 <= y <= 90:
+                        display = {"lon": normalise_lon(x), "lat": y}
                 self._features.append(Feature(
                     id=ident,
                     name_zh=name_zh,
@@ -301,6 +319,8 @@ class FeatureCatalogue:
                     elevation_m=_number(item.get("elevation_m")),
                     outline=item.get("outline"),
                     outline_source=_text(item.get("outline_source")),
+                    label_center=display,
+                    origin=_text(item.get("origin")),
                 ))
 
             counts = {}

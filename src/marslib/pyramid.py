@@ -20,6 +20,8 @@ import json
 import os
 import sqlite3
 import time
+from contextlib import closing
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -28,9 +30,11 @@ from PIL import Image
 
 from .config import MAX_ZOOM, TILE_SIZE
 from .raster import TiffRaster
+from .texture import MosaicFill, VERSION as FILL_VERSION
 
 __all__ = [
     "TileStore",
+    "build_band_pyramid",
     "build_tiles",
     "tile_counts",
     "source_fingerprint",
@@ -146,6 +150,7 @@ class TileStore:
             "source_size": int(self._meta.get("source_size", 0) or 0),
             "source_mtime_ns": int(self._meta.get("source_mtime_ns", 0) or 0),
             "fallback_mtime_ns": int(self._meta.get("fallback_mtime_ns", 0) or 0),
+            "reference": self._meta.get("reference") or None,
             "tile_count": int(self._meta.get("tile_count", 0) or 0),
             "size_bytes": self.path.stat().st_size,
         }
@@ -187,6 +192,40 @@ def _horizontal_reduce(block: np.ndarray, target_width: int) -> np.ndarray:
     return np.asarray(scaled, dtype=np.uint8)
 
 
+def _gray_strip(source, rows, y0, width):
+    """Interpolate across the longitude seam before averaging a grayscale strip."""
+    filled = 0
+    if source.nodata is not None:
+        missing = rows == source.nodata
+        for line in np.flatnonzero(missing.any(axis=1)):
+            good = np.flatnonzero(~missing[line])
+            if not good.size:
+                raise ValueError(f"{source.name}: empty scanline {y0 + line}")
+            gaps = np.flatnonzero(missing[line])
+            rows[line, gaps] = np.rint(np.interp(gaps, good, rows[line, good], period=source.width))
+            filled += gaps.size
+    return Image.fromarray(rows).resize((width, 1), Image.BOX), filled
+
+
+@lru_cache(maxsize=1)
+def _gray_fallback(path, mtime_ns, radius_m, width):
+    """Share the reduced guide between both colour builds, keyed by source revision."""
+    with closing(TiffRaster(path, radius_m=radius_m)) as source:
+        geo = source.geo
+        if (source.samples != 1 or source.dtype != np.uint8
+                or abs(geo.west + 180) > .1 or abs(geo.north - 90) > .1
+                or abs(geo.scale_x * source.width - 360) > .1 or abs(geo.scale_y * source.height - 180) > .1):
+            raise ValueError(f"{source.name}: expected global grayscale mosaic")
+        height = width // 2
+        guide = Image.new("L", (width, height))
+        for y in range(height):
+            start = y * source.height // height
+            stop = max(start + 1, (y + 1) * source.height // height)
+            strip, _ = _gray_strip(source, source.read_rows(start, stop), start, width)
+            guide.paste(strip, (0, y))
+        return guide
+
+
 def _resize_half(block: np.ndarray) -> np.ndarray:
     rows, width, _samples = block.shape
     image = Image.fromarray(np.ascontiguousarray(block))
@@ -219,8 +258,9 @@ def _insert_level_band(db: sqlite3.Connection, zoom: int, ty: int,
 
 def build_tiles(source: TiffRaster, db_path: Path | str, max_zoom: int = MAX_ZOOM,
                 quality: int = 88, progress: Optional[Progress] = None,
-                tile_size: int = TILE_SIZE, fallback: Optional[Path] = None) -> dict:
-    """Build the whole pyramid in one streaming pass.
+                tile_size: int = TILE_SIZE, fallback: Optional[Path] = None,
+                reference: Optional[TiffRaster] = None, enhanced: bool = False) -> dict:
+    """Prepare any missing samples, then stream the whole pyramid in one pass.
 
     ``max_zoom`` may be 0..6.  Zoom 6 has 8192 tiles; the lower levels add 2730
     more.  The output is written to ``<db>.tmp`` and renamed only after a
@@ -233,22 +273,74 @@ def build_tiles(source: TiffRaster, db_path: Path | str, max_zoom: int = MAX_ZOO
     if max_zoom < 0 or max_zoom > MAX_ZOOM:
         raise ValueError(f"max_zoom must be 0..{MAX_ZOOM}")
     quality = max(40, min(95, int(quality)))
-    if source.samples < 3:
-        raise ValueError("the tile pyramid needs an RGB source")
+    mono = source.samples == 1 and source.dtype == np.uint8
+    if source.samples < 3 and not mono:
+        raise ValueError("the tile pyramid needs RGB or 8-bit grayscale")
     target_width = TILE_SIZE * 2 ** (max_zoom + 1)
     target_height = TILE_SIZE * 2 ** max_zoom
     fallback_mtime = 0
+    fill_map = None
+    if reference is not None and fallback is None:
+        raise ValueError("a colour reference requires a fallback for shared gaps")
     if fallback is not None:
-        if source.nodata is None:
-            raise ValueError("a fallback texture requires a source NoData value")
-        with Image.open(fallback) as image:
-            grey = np.asarray(image.convert("L"))
-        if grey.shape[1] != 2 * grey.shape[0]:
-            raise ValueError("the fallback texture must cover the same 2:1 world as the source")
+        if source.samples != 3 or source.dtype != np.uint8 or source.nodata is None:
+            raise ValueError("a fallback texture requires an 8-bit RGB source with NoData")
         fallback_mtime = fallback.stat().st_mtime_ns
-        fx = (np.arange(source.width) + .5) * grey.shape[1] / source.width - .5
-        fy = np.clip((np.arange(source.height) + .5) * grey.shape[0] / source.height - .5, 0, grey.shape[0] - 1)
+        guide = fallback
+        if fallback.suffix.lower() in (".tif", ".tiff"):
+            guide = _gray_fallback(fallback.resolve(), fallback_mtime, source.radius_m, target_width)
+        fill_map = MosaicFill(source, reference, guide, enhanced)
 
+    source_info = {
+        "source": source.name,
+        "source_width": str(source.width),
+        "source_height": str(source.height),
+        "source_size": str(source.path.stat().st_size),
+        "source_mtime_ns": str(source.path.stat().st_mtime_ns),
+        "fallback_mtime_ns": str(fallback_mtime),
+        "fill_version": str(FILL_VERSION if fallback else 0),
+        "reference": reference.name if reference else "",
+        "reference_mtime_ns": str(reference.path.stat().st_mtime_ns if reference else 0),
+        "source_fingerprint": json.dumps(source_fingerprint(source), ensure_ascii=False),
+    }
+
+    def raster_bands():
+        filled_pixels = 0
+        band = np.empty((TILE_SIZE, target_width, 3), dtype=np.uint8)
+        band_row = 0
+        for y in range(target_height):
+            y0 = (y * source.height) // target_height
+            y1 = ((y + 1) * source.height) // target_height
+            if y1 <= y0:
+                y1 = min(source.height, y0 + 1)
+            rows = source.read_rows(y0, y1)
+            if mono:
+                strip, filled = _gray_strip(source, rows, y0, target_width)
+                filled_pixels += filled
+                rows = np.asarray(strip)[:, :, None]
+            if rows.shape[2] > 3:
+                rows = rows[:, :, :3]
+            if fill_map is not None:
+                filled_pixels += fill_map.apply(rows, y0)
+            reduced = _horizontal_reduce(rows, target_width)
+            average = reduced.astype(np.float32).mean(axis=0)
+            band[band_row] = np.clip(average + 0.5, 0, 255).astype(np.uint8)
+            band_row += 1
+
+            if band_row == TILE_SIZE:
+                yield band
+                band_row = 0
+        source_info["filled_pixels"] = str(filled_pixels)
+
+    return build_band_pyramid(db_path, raster_bands(), source_info, max_zoom, quality, progress)
+
+
+def build_band_pyramid(db_path, bands, source_info, max_zoom, quality=90, progress=_noop):
+    """Stream full-width RGB bands into all zoom levels. Publish only a complete pyramid."""
+    if not 0 <= max_zoom <= MAX_ZOOM:
+        raise ValueError(f"max_zoom must be 0..{MAX_ZOOM}")
+    target_width = TILE_SIZE * 2 ** (max_zoom + 1)
+    target_height = TILE_SIZE * 2 ** max_zoom
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = db_path.with_suffix(db_path.suffix + ".tmp")
@@ -281,71 +373,38 @@ def build_tiles(source: TiffRaster, db_path: Path | str, max_zoom: int = MAX_ZOO
             "y INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(z,x,y)) WITHOUT ROWID"
         )
         db.execute("CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-        band = np.empty((TILE_SIZE, target_width, 3), dtype=np.uint8)
-        band_row = 0
         band_index = 0
         tile_count = 0
+        for band in bands:
+            if band.shape != (TILE_SIZE, target_width, 3) or band.dtype != np.uint8:
+                raise ValueError(f"bad RGB band {band_index}: {band.shape}, {band.dtype}")
+            tile_count += _insert_level_band(
+                db, max_zoom, band_index, band, quality
+            )
+            db.commit()
+            current = band
+            for zoom in range(max_zoom - 1, -1, -1):
+                current = _resize_half(current)
+                rows_here = current.shape[0]
+                offset = fill[zoom]
+                target = accumulator[zoom]
+                target[offset:offset + rows_here] = current
+                fill[zoom] = offset + rows_here
+                if fill[zoom] == TILE_SIZE:
+                    tile_count += _insert_level_band(
+                        db, zoom, tile_row[zoom], target, quality
+                    )
+                    tile_row[zoom] += 1
+                    fill[zoom] = 0
+            band_index += 1
+            elapsed = time.time() - started
+            progress(
+                band_index / total_bands,
+                f"z{max_zoom} {band_index}/{total_bands} 行带 · {tile_count} 块 · {elapsed:.0f}s",
+            )
 
-        for y in range(target_height):
-            y0 = (y * source.height) // target_height
-            y1 = ((y + 1) * source.height) // target_height
-            if y1 <= y0:
-                y1 = min(source.height, y0 + 1)
-            rows = source.read_rows(y0, y1)
-            if rows.ndim == 2:
-                rows = np.repeat(rows[:, :, None], 3, axis=2)
-            if rows.shape[2] > 3:
-                rows = rows[:, :, :3]
-            if fallback is not None:
-                hole_y, hole_x = np.where(np.all(rows == source.nodata, axis=2))
-                if hole_y.size:
-                    y_pos = fy[y0 + hole_y]
-                    top = y_pos.astype(int)
-                    left = np.floor(fx[hole_x]).astype(int)
-                    dx, dy = fx[hole_x] - left, y_pos - top
-                    east = (left + 1) % grey.shape[1]
-                    south = np.minimum(top + 1, grey.shape[0] - 1)
-                    north_value = grey[top, left] * (1 - dx) + grey[top, east] * dx
-                    south_value = grey[south, left] * (1 - dx) + grey[south, east] * dx
-                    value = np.rint(north_value * (1 - dy) + south_value * dy).astype(np.uint8)
-                    # The browse JPEG can introduce a few grey levels along NoData edges.
-                    valid = value >= 8
-                    rows = rows.copy()
-                    rows[hole_y[valid], hole_x[valid]] = value[valid, None]
-            reduced = _horizontal_reduce(rows, target_width)
-            average = reduced.astype(np.float32).mean(axis=0)
-            band[band_row] = np.clip(average + 0.5, 0, 255).astype(np.uint8)
-            band_row += 1
-
-            if band_row == TILE_SIZE:
-                tile_count += _insert_level_band(
-                    db, max_zoom, band_index, band, quality
-                )
-                db.commit()
-                current = band
-                for zoom in range(max_zoom - 1, -1, -1):
-                    current = _resize_half(current)
-                    rows_here = current.shape[0]
-                    offset = fill[zoom]
-                    target = accumulator[zoom]
-                    target[offset:offset + rows_here] = current
-                    fill[zoom] = offset + rows_here
-                    if fill[zoom] == TILE_SIZE:
-                        tile_count += _insert_level_band(
-                            db, zoom, tile_row[zoom], target, quality
-                        )
-                        tile_row[zoom] += 1
-                        fill[zoom] = 0
-                band_index += 1
-                band_row = 0
-                elapsed = time.time() - started
-                progress(
-                    band_index / total_bands,
-                    f"z{max_zoom} {band_index}/{total_bands} 行带 · {tile_count} 块 · {elapsed:.0f}s",
-                )
-
-        if band_row:
-            raise RuntimeError(f"incomplete final band: {band_row} rows")
+        if band_index != total_bands:
+            raise RuntimeError(f"received {band_index} of {total_bands} bands")
         for zoom, count in tile_row.items():
             expected_rows = 2 ** zoom
             if count != expected_rows:
@@ -360,13 +419,7 @@ def build_tiles(source: TiffRaster, db_path: Path | str, max_zoom: int = MAX_ZOO
             "quality": str(quality),
             "built_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "builder": "marslib.pyramid",
-            "source": source.name,
-            "source_width": str(source.width),
-            "source_height": str(source.height),
-            "source_size": str(source.path.stat().st_size),
-            "source_mtime_ns": str(source.path.stat().st_mtime_ns),
-            "fallback_mtime_ns": str(fallback_mtime),
-            "source_fingerprint": json.dumps(source_fingerprint(source), ensure_ascii=False),
+            **source_info,
             "tile_count": str(tile_count),
         }
         db.executemany(

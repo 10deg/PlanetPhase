@@ -57,38 +57,119 @@
     return { left, top, width, height: view.projection === 'mercator' ? width : width / 2 };
   }
 
-  /** Orthonormal basis for an orthographic globe view. */
-  function globeBasis(lon, lat) {
+  const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+  const cross = (a, b) => [
+    a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0],
+  ];
+
+  /** World vectors for the view centre, screen right and screen up. */
+  function globeBasis(lon, lat, roll = 0) {
     const lo = Number(lon) * DEG;
     const la = Number(lat) * DEG;
     const cl = Math.cos(la);
     const up = [cl * Math.cos(lo), cl * Math.sin(lo), Math.sin(la)];
     const east = [-Math.sin(lo), Math.cos(lo), 0];
-    const north = [
-      up[1] * east[2] - up[2] * east[1],
-      up[2] * east[0] - up[0] * east[2],
-      up[0] * east[1] - up[1] * east[0],
-    ];
-    return { up, east, north };
+    const north = cross(up, east);
+    if (!roll) return { up, east, north };
+    const c = Math.cos(roll * DEG), s = Math.sin(roll * DEG);
+    const right = east.map((v, i) => c * v + s * north[i]);
+    return { up, east: right, north: cross(up, right) };
   }
 
   function globeRadius(view) {
     const globe = view.globe || {};
-    return Math.min(view.width, view.height) * 0.42 * (Number(globe.zoom) || 1);
+    return Math.min(view.width, view.height) * (view.radiusFraction || .42) * (Number(globe.zoom) || 1);
   }
 
   function isDisk(view) {
     return view.projection === 'globe' || view.projection === 'observe';
   }
 
+  // A frame can project thousands of labels and outline vertices.
+  let lastGlobe;
   function diskBasis(view) {
     if (view.projection === 'observe') return view.observationBasis;
-    const globe = view.globe || {};
-    return globeBasis(globe.lon, globe.lat);
+    const {lon, lat, roll = 0} = view.globe || {};
+    if (!lastGlobe || lastGlobe.lon !== lon || lastGlobe.lat !== lat || lastGlobe.roll !== roll) {
+      lastGlobe = {lon, lat, roll, basis: globeBasis(lon, lat, roll)};
+    }
+    return lastGlobe.basis;
   }
 
   function diskCenter(view) {
     return view.diskCenter || { x: view.width / 2, y: view.height / 2 };
+  }
+
+  // Lift the pointer onto the visible hemisphere. Only a drag can continue
+  // outside the disc; picking and coordinate readout still reject empty space.
+  function diskVector(view, x, y, drag = false) {
+    const basis = diskBasis(view);
+    const center = diskCenter(view);
+    const radius = globeRadius(view);
+    if (!basis || radius <= 0) return null;
+    let dx = (x - center.x) / radius, dy = (center.y - y) / radius;
+    const r2 = dx * dx + dy * dy;
+    if (r2 > 1) {
+      if (!drag) return null;
+      const length = Math.sqrt(r2);
+      dx /= length;
+      dy /= length;
+    }
+    const dz = Math.sqrt(Math.max(0, 1 - r2));
+    return basis.up.map((v, i) => basis.east[i] * dx + basis.north[i] * dy + v * dz);
+  }
+
+  // Rotate the full camera frame along the shortest arc. Keeping its right
+  // vector prevents north-up snapping when the centre crosses a pole.
+  function rotateFrame(view, from, to, fraction = 1) {
+    const basis = diskBasis(view);
+    let axis = cross(from, to);
+    const length = Math.hypot(...axis), cosine = dot(from, to);
+    if (length < 1e-12) {
+      if (cosine >= 0) return {...view.globe};
+      // At opposite limbs the path through the disc centre is well defined.
+      axis = Math.abs(dot(from, basis.up)) < .5 ? cross(from, basis.up) : basis.north;
+    }
+    const norm = Math.hypot(...axis);
+    axis = axis.map(v => v / norm);
+    const angle = fraction * Math.atan2(length, cosine);
+    const c = Math.cos(angle), s = Math.sin(angle);
+    function rotate(v) {
+      const tangent = cross(axis, v);
+      const axial = (1 - c) * dot(axis, v);
+      return v.map((value, i) => c * value + s * tangent[i] + axial * axis[i]);
+    }
+    const [x, y, z] = rotate(basis.up);
+    const right = rotate(basis.east);
+    const horizontal = Math.hypot(x, y);
+    const lon = horizontal < 1e-12 ? view.globe.lon : wrapLon(Math.atan2(y, x) / DEG);
+    const lat = Math.atan2(z, horizontal) / DEG;
+    const local = globeBasis(lon, lat);
+    const roll = Math.atan2(dot(right, local.north), dot(right, local.east)) / DEG;
+    return {lon, lat, roll, zoom: view.globe.zoom};
+  }
+
+  function dragGlobe(view, start, end) {
+    if (view.northUp) {
+      // LunarMap maps a drag of one radius to a quarter turn, including
+      // drags that start outside the limb. Neither axis rolls the camera.
+      const degrees = 90 / Math.max(1, globeRadius(view));
+      const {lon, lat, zoom} = view.globe;
+      return {lon: wrapLon(lon - (end.x - start.x) * degrees),
+        lat: clamp(lat + (end.y - start.y) * degrees, -89, 89), roll: 0, zoom};
+    }
+    // Inverse camera rotation puts the grabbed ground point under the pointer.
+    return rotateFrame(view, diskVector(view, end.x, end.y, true),
+      diskVector(view, start.x, start.y, true));
+  }
+
+  function centreGlobe(view, lon, lat, fraction = 1) {
+    if (view.northUp) {
+      const from = view.globe;
+      return {lon: wrapLon(from.lon + wrapLon(lon - from.lon) * fraction),
+        lat: from.lat + (lat - from.lat) * fraction, roll: 0, zoom: from.zoom};
+    }
+    return rotateFrame(view, diskBasis(view).up, globeBasis(lon, lat).up, fraction);
   }
 
   /** Project a lon/lat into screen pixels. */
@@ -135,23 +216,8 @@
   /** Inverse projection: screen pixels -> lon/lat, or null outside the globe. */
   function unproject(view, x, y) {
     if (isDisk(view)) {
-      const basis = diskBasis(view);
-      if (!basis) return null;
-      const center = diskCenter(view);
-      const radius = globeRadius(view);
-      if (radius <= 0) return null;
-      const dx = (x - center.x) / radius;
-      const dy = (center.y - y) / radius;
-      const rho2 = dx * dx + dy * dy;
-      if (rho2 > 1) return null;
-      const dz = Math.sqrt(Math.max(0, 1 - rho2));
-      const v = [
-        basis.east[0] * dx + basis.north[0] * dy + basis.up[0] * dz,
-        basis.east[1] * dx + basis.north[1] * dy + basis.up[1] * dz,
-        basis.east[2] * dx + basis.north[2] * dy + basis.up[2] * dz,
-      ];
-      const depth = v[0] * basis.up[0] + v[1] * basis.up[1] + v[2] * basis.up[2];
-      if (depth <= 0) return null;
+      const v = diskVector(view, x, y);
+      if (!v || dot(v, diskBasis(view).up) <= 0) return null;
       return {
         lon: wrapLon(Math.atan2(v[1], v[0]) / DEG),
         lat: Math.asin(clamp(v[2], -1, 1)) / DEG,
@@ -173,7 +239,7 @@
     return { lon, lat };
   }
 
-  function projectedPaths(view, points, closed = false) {
+  function projectedPaths(view, points, closed = false, sun = null) {
     if (points.length < 2) return [];
     const disk = isDisk(view);
     const world = disk ? 0 : worldWidth(view);
@@ -185,6 +251,12 @@
       const [lon, lat] = points[i % points.length];
       const point = project(view, lon, lat, Infinity);
       if (disk) {
+        if (sun) {
+          const c = Math.cos(lat * DEG);
+          const light = c * (sun[0] * Math.cos(lon * DEG) + sun[1] * Math.sin(lon * DEG)) +
+            sun[2] * Math.sin(lat * DEG);
+          point.depth = Math.min(point.depth, light);
+        }
         if (previous && (previous.depth > 0) !== (point.depth > 0)) {
           const f = previous.depth / (previous.depth - point.depth);
           path.push({
@@ -210,6 +282,66 @@
     }
     if (path.length >= 2) parts.push(path);
     return parts;
+  }
+
+  // USGS polygons may be cut into pieces along the antimeridian. The edges
+  // closing those pieces (including the return via a pole) are not terrain.
+  // Subdivide sparse geographic arcs before orthographic projection, otherwise
+  // a long meridian becomes a chord through the disk.
+  function projectedOutline(view, points, closed, sun = null) {
+    if (points.length < 2) return [];
+    const disk = isDisk(view);
+    const step = disk ? Math.min(2, 65 / Math.sqrt(globeRadius(view))) : Infinity;
+    const result = [];
+    let segment = [points[0]];
+    const flush = () => {
+      if (segment.length > 1) result.push(...projectedPaths(view, segment, false, sun));
+    };
+    for (let i = 1; i < points.length + Number(closed); i++) {
+      const a = points[i - 1], b = points[i % points.length];
+      const dx = wrapLon(b[0] - a[0]), dy = b[1] - a[1];
+      if (!dx && !dy) continue;
+      if (closed && Math.abs(Math.abs(a[0]) - 180) < 1e-4 && Math.abs(Math.abs(b[0]) - 180) < 1e-4) {
+        flush();
+        segment = [b];
+        continue;
+      }
+      const steps = Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / step);
+      for (let j = 1; j < steps; j++) {
+        segment.push([a[0] + dx * j / steps, a[1] + dy * j / steps]);
+      }
+      segment.push(b);
+    }
+    flush();
+    return result;
+  }
+
+  // A group's centre can fall between its members. Only check single crater
+  // rims and linear traces. Allow one whole diameter plus rounding error.
+  function detachedOutline(feature, radiusKm) {
+    const shape = feature.outline;
+    if (!shape || !(feature.diameter_km > 0)) return false;
+    const limit = feature.diameter_km + 0.5;
+    const distance = ([lon, lat]) => haversineKm(feature.lon, feature.lat, lon, lat, radiusKm);
+    if (shape.type === 'Polygon' && (feature.class === 'aa' || feature.class === 'crater')) {
+      return shape.coordinates[0].every(point => distance(point) > limit);
+    }
+    if (shape.type !== 'MultiLineString' && shape.type !== 'LineString') return false;
+    const lines = shape.type === 'LineString' ? [shape.coordinates] : shape.coordinates;
+    return lines.every(line => {
+      if (line.length < 2) return true;
+      // A sparse line may pass through the centre with both ends far away.
+      // The triangle inequality gives a lower bound for the entire segment.
+      let previous = distance(line[0]);
+      if (previous <= limit) return false;
+      for (let i = 1; i < line.length; i++) {
+        const current = distance(line[i]);
+        if (current <= limit || previous + current <= 2 * limit +
+            haversineKm(...line[i - 1], ...line[i], radiusKm)) return false;
+        previous = current;
+      }
+      return true;
+    });
   }
 
   function diameterCircle(lon, lat, diameterKm, radiusKm, samples = 72) {
@@ -240,26 +372,18 @@
     return circumference * Math.max(0.02, Math.cos(Number(latitude) * DEG)) / width;
   }
 
-  function haversineKm(lon1, lat1, lon2, lat2) {
+  function haversineKm(lon1, lat1, lon2, lat2, radiusKm = MARS_RADIUS_KM) {
     const dLon = wrapLon(lon2 - lon1) * DEG;
     const dLat = (lat2 - lat1) * DEG;
     const a = Math.sin(dLat / 2) ** 2 +
       Math.cos(lat1 * DEG) * Math.cos(lat2 * DEG) * Math.sin(dLon / 2) ** 2;
-    return 2 * MARS_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(a)));
+    return 2 * radiusKm * Math.asin(Math.min(1, Math.sqrt(a)));
   }
 
   function fitZoom(view, projection) {
-    const width = Math.max(1, view.width);
-    const height = Math.max(1, view.height);
     const tile = view.tileSize || TILE_SIZE;
-    const mode = projection || view.projection;
-    let zoom;
-    if (mode === 'mercator') {
-      zoom = Math.log2(Math.min(width, height) * 0.94 / (2 * tile));
-    } else {
-      zoom = Math.log2(Math.min(width / (2 * tile), height / tile) * 0.96);
-    }
-    return clamp(zoom, -2, 8);
+    const rows = (projection || view.projection) === 'mercator' ? 2 : 1;
+    return clamp(Math.log2(Math.max(1, view.height) / (rows * tile)), -2, 8);
   }
 
   function constrainMercator(view) {
@@ -346,6 +470,8 @@
     worldWidth,
     mapBounds,
     globeBasis,
+    dragGlobe,
+    centreGlobe,
     globeRadius,
     isDisk,
     diskBasis,
@@ -353,6 +479,8 @@
     project,
     unproject,
     projectedPaths,
+    projectedOutline,
+    detachedOutline,
     diameterCircle,
     kmPerPixel,
     haversineKm,
