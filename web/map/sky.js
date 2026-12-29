@@ -184,6 +184,7 @@
     const sides = [$('sky-left'), $('sky-right')];
     const modes = $('sky-projection'), message = $('sky-status'), readout = $('sky-readout');
     const miniOrientation = $('sky-mini-orientation');
+    const defaultOrientation = miniOrientation.value;
     const projection = () => modes.querySelector(':checked').value;
     const headings = $('sky-heading');
     let heading = 'east';
@@ -431,7 +432,7 @@
       if (query) {
         heading = query.get('heading') === 'west' ? 'west' : 'east';
         miniOrientation.value = query.get('mini-orientation');
-        if (!miniOrientation.value) miniOrientation.selectedIndex = 0;
+        if (!miniOrientation.value) miniOrientation.value = defaultOrientation;
         selected = names.includes(query.get('target')) ? query.get('target') : '';
         focus = selected && ['body', 'pair'].includes(query.get('focus')) ? query.get('focus') : '';
         for (const key in flags) if (query.has(key)) flags[key] = query.get(key) === '1';
@@ -617,7 +618,7 @@
 
     function disc(item, obj, span, lit) {
       const {id, color} = item;
-      const size = span < 80 ? 144 : span < 280 ? 384 : (obj.ring ? 1024 : 640);
+      const size = span < 80 ? 144 : span < 280 ? 384 : (obj.ring || id === 'jupiter' ? 1024 : 640);
       const cache = lit ? item : (item.unlit ||= {});
       if (cache.painted === obj && cache.canvas.width >= size) return cache.canvas;
       const surface = cache.canvas ||= document.createElement('canvas');
@@ -626,7 +627,7 @@
       const context = surface.getContext('2d');
       const image = context.createImageData(size, size);
       const light = obj.sun || lightVector(obj, data.sun);
-      if (obj.ring) Saturn.paint(image, obj.ring, light, lit);
+      if (obj.ring) Saturn.paint(image, obj.ring, light, lit, item.texture);
       else if (id === 'jupiter' && item.texture)
         paintJupiter(image, item.texture, obj.horizon_basis, light, lit);
       else {
@@ -651,7 +652,9 @@
       return surface;
     }
 
-    function paintBody(item, context, x, y, radius, lit, rotation = item.at.rotation) {
+    // The disc already has local zenith up. The projection places its centre
+    // on the chart, while only an explicit thumbnail setting rotates the disc.
+    function paintBody(item, context, x, y, radius, lit, rotation = 0) {
       const {id, color} = item;
       const span = radius * 2;
       context.save();
@@ -874,6 +877,18 @@
         if (signal.aborted) return;
         if (!response.ok) throw new Error(result.error || '无法获取天体位置');
         data = result.bodies;
+        for (const [id, url] of Object.entries(result.textures || {})) {
+          const item = items.get(id);
+          if (!item || item.texture || item.loading) continue;
+          item.loading = true;
+          texture(id, url).then(pixels => {
+            item.loading = false;
+            if (pixels) {
+              item.texture = pixels;
+              invalidateTexture(id);
+            }
+          });
+        }
         lastKey = key;
         message.textContent = '';
         const fallback = result.fallback.map(id => bodies[id][0]).join('、');

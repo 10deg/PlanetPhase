@@ -13,3 +13,14 @@ Thumbs.db
 *.tiff
 *.sqlite*
 *.zip
+/.cache/
+/dist/
+.pytest_cache/
+node_modules/
+.venv-*/
+*.exe
+*.o
+*.obj
+*.lib
+*.a
+*.app/

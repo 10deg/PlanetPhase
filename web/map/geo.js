@@ -382,8 +382,12 @@
 
   function fitZoom(view, projection) {
     const tile = view.tileSize || TILE_SIZE;
-    const rows = (projection || view.projection) === 'mercator' ? 2 : 1;
-    return clamp(Math.log2(Math.max(1, view.height) / (rows * tile)), -2, 8);
+    // At ±85.051° the Mercator world is square. Cover the rectangular
+    // viewport with one uniform scale and pan to reach the clipped latitudes.
+    const width = (projection || view.projection) === 'mercator'
+      ? Math.max(1, view.width, view.height)
+      : 2 * Math.max(1, view.height);
+    return clamp(Math.log2(width / (2 * tile)), -2, 8);
   }
 
   function constrainMercator(view) {
@@ -394,10 +398,10 @@
     return { zoom, centerLat };
   }
 
-  /** Tile grid visible in an equirectangular view. */
-  function equirectTileRange(view) {
+  /** Choose a sampling level without changing the camera's geographic footprint. */
+  function equirectTileRange(view, sampleZoom = view.zoom) {
     const maxZoom = Number.isFinite(view.maxTileZoom) ? view.maxTileZoom : 6;
-    const zoom = clamp(Math.ceil(Number(view.zoom) || 0), 0, maxZoom);
+    const zoom = clamp(Math.ceil(Number(sampleZoom) || 0), 0, maxZoom);
     const cols = Math.pow(2, zoom + 1);
     const rows = Math.pow(2, zoom);
     const scale = Math.pow(2, (Number(view.zoom) || 0) - zoom);

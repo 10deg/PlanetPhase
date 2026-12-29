@@ -1610,6 +1610,13 @@ html[data-ui] #elevation-resolution { font-size: var(--ui-small); padding-right:
   border: 1px solid var(--line); border-radius: var(--ui-radius);
 }
 .planet-nav a:hover { border-color: var(--accent); }
+.planet-nav a[aria-disabled=true], .phase-bar .phase-map[aria-disabled=true] {
+  cursor: not-allowed;
+  color: #878787;
+  background: transparent;
+  border-color: #343434;
+  opacity: .8;
+}
 .planet-nav a[aria-current], .segments button[aria-pressed=true], #elevation-options button[aria-pressed=true] {
   color: var(--accent-ink); border-color: var(--accent-line); background: var(--accent-surface);
 }

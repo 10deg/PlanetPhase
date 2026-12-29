@@ -15,7 +15,7 @@
     return .79;                  // A
   }
 
-  function paint(image, ring, light, phases) {
+  function paint(image, ring, light, phases, bands) {
     const {width, height, data} = image;
     const [px, py, pz] = ring.pole, [sx, sy, sz] = light;
     const ns = px * sx + py * sy + pz * sz, aa = 1 + q * pz * pz;
@@ -36,12 +36,19 @@
           const mu = (x*sx + y*sy + z*sz + q*lat*ns) / Math.sqrt(1 + q*(2 + q)*lat*lat);
           let gain = phases ? Math.max(.085, Math.pow(Math.max(0, mu), .42)) : 1;
           if (phases) {
-            gain *= 1.07 - .15 * lat*lat + .033 * Math.cos(22 * lat) + .014 * Math.sin(55 * lat);
+            if (!bands) gain *= 1.07 - .15 * lat*lat + .033 * Math.cos(22 * lat) + .014 * Math.sin(55 * lat);
             const t = -lat / ns;
             if (t > 0 && Number.isFinite(t))
               gain *= 1 - .72 * opacity(R * Math.hypot(x + sx*t, y + sy*t, z + sz*t));
           }
           red = 239 * gain; green = 210 * gain; blue = 158 * gain; alpha = 1;
+          if (phases && bands) {
+            // The schematic is axisymmetric and uses planetocentric latitude.
+            const phi = Math.asin(Math.max(-1, Math.min(1, lat / Math.sqrt(r2 + z*z))));
+            const row = Math.min(bands.height - 1, Math.floor((.5 - phi / Math.PI) * bands.height));
+            const p = 4 * row * bands.width;
+            red = bands.data[p] * gain; green = bands.data[p+1] * gain; blue = bands.data[p+2] * gain;
+          }
         }
         // Ray-plane depth decides whether this part of the ring occults
         // the globe. The opposite half is automatically hidden by it.

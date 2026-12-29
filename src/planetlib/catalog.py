@@ -5,6 +5,7 @@ from typing import Optional
 
 MERCURY_TEXTURE_FILL = "Mercury_MESSENGER_BDR_1024.jpg"
 JUPITER_TEXTURE = "jupiter-pia07782.jpg"
+SCHEMATIC_TEXTURES = {body: f"{body}-schematic.png" for body in ("saturn", "uranus", "neptune")}
 MERCURY_TEXTURE_FILL_SOURCE = "MESSENGER MDIS BDR（缺测区）"
 # Downloadable inputs and their native sample spacing in metres.
 MERCURY_PRODUCTS = {

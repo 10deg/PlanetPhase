@@ -12,7 +12,8 @@
       dark: .2, tone: {brightness: 1.2, contrast: 1.2} },
     mars: { name: '火星', radiusKm: 3396.19, darkside: false, layer: 'optical', basemap: 'synthetic' },
   };
-  const moon = Object.freeze({enabled: true, phase: '/api/moon/phase', map: '/api/moon/map'});
+  const moon = Object.freeze({enabled: !document.documentElement.hasAttribute('data-moon-preview'),
+    phase: '/api/moon/phase', map: '/api/moon/map'});
   const bilingual = () => state.planet === 'mars' || state.planet === 'moon';
   const lunarNorthUp = () => state.planet === 'moon' && $('moon-globe-motion').value === 'north';
   const globeZoom = value => state.planet === 'moon' ? clamp(value, .45, 512) : clamp(value, .6, 40);
@@ -201,6 +202,12 @@
     $, state, view, stage, ctx, api, render: requestRender, selectFeature, setStatus,
     setRightTab: setTab, setMapDisclosure: workspace.setMapDisclosure, savePNG, scheduleHash,
   });
+  if (!moon.enabled) {
+    const entry = $('moon-entry');
+    entry.removeAttribute('href');
+    entry.setAttribute('aria-disabled', 'true');
+    entry.title = '总览可查看月相。将月面补充包 PlanetPhase-moon-map.zip 放在程序旁，重启即可打开完整地图。';
+  }
   const preview = window.createPhasePreview({$, planets: PLANETS, displayDefaults, api, basisFor, navigate,
     writeHash, paintRange: workspace.paintRange});
   const featureTags = window.createFeatureTags({$, state, render: requestRender, locate: selectFeature,
@@ -270,11 +277,21 @@
     return state.planet === 'moon' && observing() && state.observation.phase;
   }
 
+  // The continuous SLDEM atlas is already shaded. Simulated lighting
+  // always uses the unshaded global albedo mosaic and the DEM.
+  let lunarMap = 'lunar';
+  function illuminatedMoon() {
+    return state.planet === 'moon' && (lunarPhase() || surfaceMode().terrain);
+  }
+
   function darkGain() {
     return state.planet === 'moon' && !state.observation.earthshine ? 0 : state.observation.darkside;
   }
 
   function normalizeLayers() {
+    if (state.planet === 'moon' && state.health?.textures.lunar) {
+      selectBasemap(illuminatedMoon() ? 'color' : lunarMap);
+    }
     // A lunar phase always needs albedo. Legacy texture=0 links must not
     // bring back the untextured grey DEM in any projection.
     if (lunarPhase()) {
@@ -299,7 +316,7 @@
       node.closest('label').dataset.on = String(node.checked && (!node.disabled || key === 'texture' || key === 'base'));
     }
     const showTexture = cloud ? state.basemap === 'synthetic' : state.texture && !relief;
-    $('texture-row').hidden = !(cloud || showTexture) || !Object.keys(state.health?.textures || {}).length;
+    $('texture-row').hidden = illuminatedMoon() || !(cloud || showTexture) || !Object.keys(state.health?.textures || {}).length;
     $('saturation-row').hidden = $('warmth-row').hidden = $('tone-actions').hidden = !showTexture;
     $('low-sun-direction-row').hidden = phase;
     $('low-sun-direction').disabled = phase || !state.lowSun;
@@ -367,7 +384,10 @@
       color: ['默认云层', '浅色云顶'], synthetic: ['合成云层', '程序生成 · 非实时云图'],
     };
     if (state.planet === 'mercury') return textureNames;
-    if (state.planet === 'moon') return {color: ['LROC 彩色', 'LRO WAC · LOLA 极区']};
+    if (state.planet === 'moon') return {
+      color: ['全月彩色', 'NASA SVS · 月相光照纹理'],
+      lunar: ['全月晕渲', 'LunarMap Lite · 500 m'],
+    };
     const color = state.planet === 'mars' ? ['Viking 彩色', '默认底图'] : ['Magellan 雷达', '雷达着色底图'];
     return {color, synthetic: textureNames.synthetic};
   }
@@ -423,6 +443,7 @@
     native.hidden = !!pop.showPopover;
     function choose(name) {
       pop.hidePopover?.();
+      if (state.planet === 'moon' && !illuminatedMoon()) lunarMap = name;
       selectBasemap(name);
       updateDisplayControls();
       prepareSurface();
@@ -430,7 +451,7 @@
       requestRender();
     }
     native.addEventListener('change', () => choose(native.value));
-    for (const key of Object.keys(textureNames)) {
+    for (const key of [...Object.keys(textureNames), 'lunar']) {
       const item = document.createElement('button');
       item.type = 'button';
       item.dataset.texture = key;
@@ -452,8 +473,13 @@
       if (!pop.matches(':popover-open')) return;
       for (const item of pop.children) {
         const key = item.dataset.texture;
-        if (!item.hidden) item.querySelector('img').src = surfaceMode().cloud
-          ? cloudPreview(key === 'synthetic') : tileURL(1, 3, 0, key);
+        if (item.hidden) continue;
+        const thumb = item.querySelector('img');
+        if (surfaceMode().cloud) thumb.src = cloudPreview(key === 'synthetic');
+        else {
+          const source = key === 'color' ? state.health.defaultTexture : state.health.textures[key];
+          thumb.src = source.cache.max_zoom > 0 ? tileURL(1, 3, 0, key) : tileURL(0, 1, 0, key);
+        }
       }
       place();
     });
@@ -791,7 +817,7 @@
     if (observing() && state.planet === 'venus' && state.observation.phase) return 0;
     const cache = state.health.cache;
     if (!cache.available) return 0;
-    return 2 * TILE * 2 ** (observing() && state.planet !== 'moon' ? Math.min(2, cache.max_zoom) : cache.max_zoom);
+    return 2 * (cache.tile_size || TILE) * 2 ** (observing() && state.planet !== 'moon' ? Math.min(2, cache.max_zoom) : cache.max_zoom);
   }
 
   function zoomToNative() {
@@ -1102,7 +1128,8 @@
         params.set('emax', String(elevation.manualRange[1]));
       }
     }
-    if (state.basemap !== 'color' || state.planet === 'mars') params.set('basemap', state.basemap);
+    if (state.basemap !== 'color' || state.planet === 'mars' ||
+        (state.health?.textures.lunar && !illuminatedMoon())) params.set('basemap', state.basemap);
     for (const key of Object.values(displayChecks)) params.set(key, state[key] ? '1' : '0');
     for (const key of Object.values(toneFields)) params.set(key, String(state[key]));
     params.set('direction', state.direction);
@@ -1196,7 +1223,7 @@
     }
     const params = hash.params;
     if (state.planet === 'moon') lunarLabelOptions(params);
-    if (params.has('basemap')) selectBasemap(params.get('basemap'));
+    if (params.has('basemap') && state.planet !== 'moon') selectBasemap(params.get('basemap'));
     for (const key of Object.values(displayChecks)) {
       if (params.has(key)) state[key] = params.get(key) === '1';
     }
@@ -1222,6 +1249,11 @@
       obs.sunArrow = params.get('sun-arrow') !== '0';
       obs.earthshine = params.get('earthshine') !== '0';
     } else elevation.enabled = params.get('elevation') === '1';
+    if (state.planet === 'moon' && !illuminatedMoon() && params.has('basemap')) {
+      // Bookmarks for retired lunar layers open on the continuous atlas.
+      lunarMap = params.get('basemap') === 'color' ? 'color' : 'lunar';
+      selectBasemap(lunarMap);
+    }
     if (!elevation.enabled && !params.has('base') && !params.has('texture')) {
       state.base = state.planet !== 'mars';
       state.texture = true;
@@ -1257,15 +1289,9 @@
   function tileRangeForView() {
     const current = view();
     const boost = clamp(Math.log2(state.dpr || 1), 0, 1);
-    const range = G.equirectTileRange(Object.assign({}, current, {
-      zoom: current.zoom + boost,
-    }));
-    /* The extra level is only a resolution choice.  The tile geometry still
-       has to use the camera's real zoom, or a 2x display would draw a world
-       twice as large as the labels and graticule. */
-    range.scale = Math.pow(2, state.zoom - range.z);
-    range.screenTile = TILE * range.scale;
-    return range;
+    // SLDEM uses 256 px until its last level.
+    const pixels = state.basemap === 'lunar' ? 256 : (state.health?.cache.tile_size || TILE);
+    return G.equirectTileRange(current, current.zoom + boost + Math.log2(TILE / pixels));
   }
 
   function tileKey(z, x, y) {
@@ -1380,7 +1406,7 @@
       const py = Math.floor(y / factor);
       const image = state.tiles.get(tileKey(level, px, py));
       if (image) {
-        const size = TILE / factor;
+        const size = image.width / factor;
         return { image, sx: (x - px * factor) * size, sy: (y - py * factor) * size, size };
       }
     }
@@ -1555,7 +1581,7 @@
 
   function ensureWorldSource(maxZoom) {
     // Prioritize a complete, eight-tile preview before the detailed world texture.
-    const z = Math.min(state.source.pixels ? 2 : 1, maxZoom);
+    const z = Math.min(state.source.pixels ? (state.basemap === 'lunar' ? 3 : 2) : 1, maxZoom);
     ensureSource(state.source, {
       z, x0: 0, x1: 2 ** (z + 1) - 1, y0: 0, y1: 2 ** z - 1,
       bounds: { west: -180, east: 180, north: 90, south: -90 },
@@ -1582,7 +1608,7 @@
         const x = spec.x0 + col;
         const y = spec.y0 + row;
         jobs.push(loadTile(spec.z, x, y, request.tiles).then(async (image) => {
-          if (image) return { image, sx: 0, sy: 0, size: TILE };
+          if (image) return { image, sx: 0, sy: 0, size: image.width };
           for (let level = spec.z - 1; world && level >= 0 && current(); level -= 1) {
             const scale = 2 ** (spec.z - level);
             await loadTile(level, Math.floor(x / scale), Math.floor(y / scale), request.tiles);
@@ -1598,12 +1624,13 @@
       if (!current()) return;
       if (tiles.some((tile) => !tile)) throw new Error('底图瓦片读取失败');
       const layer = document.createElement('canvas');
-      layer.width = cols * TILE;
-      layer.height = rows * TILE;
+      const size = Math.max(...tiles.map(tile => tile.size));
+      layer.width = cols * size;
+      layer.height = rows * size;
       const layerContext = layer.getContext('2d', { alpha: false, willReadFrequently: true });
       for (const [i, tile] of tiles.entries()) {
         layerContext.drawImage(tile.image, tile.sx, tile.sy, tile.size, tile.size,
-          i % cols * TILE, Math.floor(i / cols) * TILE, TILE, TILE);
+          i % cols * size, Math.floor(i / cols) * size, size, size);
       }
       slot.pixels = layerContext.getImageData(0, 0, layer.width, layer.height);
       slot.key = key;
@@ -4370,6 +4397,9 @@
 
   function syncURL() {
     stopFlight();
+    if (!moon.enabled && planetFromURL() === 'moon') {
+      history.replaceState(null, '', '/preview' + location.hash);
+    }
     // Both the Windows launcher and the web server start at /. Preserve
     // old Mars bookmarks with an explicit projection and named deep links.
     if (location.pathname === '/' && !new URLSearchParams(location.hash.slice(1)).has('p')) {
@@ -4542,7 +4572,7 @@
       }
     }
     for (const link of document.querySelectorAll('[data-planet]')) {
-      if (!Object.hasOwn(PLANETS, link.dataset.planet)) continue;
+      if (!Object.hasOwn(PLANETS, link.dataset.planet) || link.hasAttribute('aria-disabled')) continue;
       link.addEventListener('click', (event) => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();

@@ -298,6 +298,11 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
       // Draw equal apparent sizes at 1× while keeping the atlas's pan units.
       unit: .46 / O.phaseRadius(body),
     };
+    if (card.tab.hasAttribute('aria-disabled')) {
+      card.link.setAttribute('aria-disabled', 'true');
+      card.link.title = card.tab.title;
+      card.link.setAttribute('aria-label', '完整月球地图需要月面补充包');
+    }
     cards.set(body, card);
     bindControls(card);
   }
@@ -320,16 +325,14 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
     return ctx.getImageData(0, 0, canvas.width, canvas.height);
   }
 
-  async function loadSurface(body, level, basemap = 'color') {
-    const jupiter = body === 'jupiter';
+  async function loadSurface(body, level, basemap = 'color', imageURL) {
     const query = basemap === 'color' ? '' : '?texture=' + basemap;
-    const rows = jupiter ? 1 : 2 ** level, columns = jupiter ? 1 : 2 * rows;
+    const rows = imageURL ? 1 : 2 ** level, columns = imageURL ? 1 : 2 * rows;
     const images = await Promise.all(Array.from({length: rows * columns}, (_, i) =>
-      loadImage(jupiter ? '/static/jupiter-pia07782.jpg'
-        : api(`tile/${level}/${i % columns}/${Math.floor(i / columns)}.jpg` + query, body))));
+      loadImage(imageURL || api(`tile/${level}/${i % columns}/${Math.floor(i / columns)}.jpg` + query, body))));
     const world = document.createElement('canvas');
-    world.width = jupiter ? 2048 : 1024 * rows;
-    world.height = world.width / 2;
+    world.width = imageURL ? images[0].naturalWidth : 1024 * rows;
+    world.height = imageURL ? images[0].naturalHeight : world.width / 2;
     const ctx = world.getContext('2d');
     const w = world.width / columns, h = world.height / rows;
     images.forEach((image, i) => ctx.drawImage(image, w * (i % columns), h * Math.floor(i / columns), w, h));
@@ -337,8 +340,9 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
     return {width, height, data, basemap};
   }
 
-  async function loadMaterial(body) {
-    if (body === 'jupiter') return loadSurface(body, 0);
+  async function loadMaterial(body, imageURL) {
+    if (body === 'jupiter') imageURL = '/static/jupiter-pia07782.jpg';
+    if (imageURL) return loadSurface(body, 0, 'color', imageURL);
     const preset = defaults[body];
     if (preset.relief) {
       const dem = await loadTerrain(body, true);
@@ -364,9 +368,9 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
     return surface;
   }
 
-  function texture(body) {
+  function texture(body, imageURL) {
     if (!textures.has(body)) {
-      textures.set(body, loadMaterial(body).catch(() => {
+      textures.set(body, loadMaterial(body, imageURL).catch(() => {
         textures.delete(body);
         return null;
       }));
@@ -492,7 +496,7 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
       const wanted = body === 'moon' && diameter > 900 ? 2 : 1;
       const level = card.detail ? 2 : 1;
       if (needsDetail && diameter > 1024 / Math.PI && report.surface?.data &&
-          level <= wanted && (card.requestedLevel || 0) < level) {
+          level <= Math.min(wanted, report.data.max_tile_zoom ?? wanted) && (card.requestedLevel || 0) < level) {
         card.requestedLevel = level;
         loadSurface(body, level, report.surface.basemap).then(surface => {
           card.detail = surface;
@@ -836,6 +840,7 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
 
   function updateLink(card) {
     const {body, view, tab, link} = card;
+    if (tab.hasAttribute('aria-disabled')) return;
     const dest = new URLSearchParams(sharedParams);
     dest.set('p', 'observe');
     const planet = planets[body];
@@ -1014,7 +1019,7 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
     page.hidden = true;
     $('preview-controls').hidden = true;
     $('preview-entry').removeAttribute('aria-current');
-    for (const tab of tabs) tab.hash = '';
+    for (const tab of tabs) if (tab.hasAttribute('href')) tab.hash = '';
     document.body.classList.remove('previewing');
   }
 

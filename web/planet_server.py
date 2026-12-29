@@ -86,10 +86,15 @@ def main():
     parser.add_argument("--kernel-dir", type=Path, default=ROOT / "kernels")
     parser.add_argument("--data-dir", type=Path, default=ROOT / "data")
     parser.add_argument("--cache-dir", type=Path, default=ROOT / "cache")
+    parser.add_argument("--map-data", type=Path, help="从独立数据包的 MapData 目录读取贴图、高程和补缺数据")
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--home-planet", choices=PLANETS, help="open the selected planet in observation mode")
     args = parser.parse_args()
-    if not any((args.cache_dir / f"{key}_tiles.sqlite").is_file() for key in PLANETS):
+    if args.map_data:
+        if not args.map_data.is_dir():
+            parser.error(f"找不到独立数据目录 {args.map_data}")
+        args.cache_dir = args.kernel_dir = args.map_data
+    elif not any((args.cache_dir / f"{key}_tiles.sqlite").is_file() for key in PLANETS):
         print("尚未发现地图瓦片。请按 README 下载数据并运行 python tools/build_planet_cache.py，然后重启服务。", file=sys.stderr)
     with build_server(args.host, args.port, args.kernel_dir, args.data_dir, args.cache_dir,
                       args.verbose, args.home_planet) as server:
