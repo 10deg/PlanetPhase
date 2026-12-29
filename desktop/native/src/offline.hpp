@@ -98,16 +98,11 @@ struct Offline {
         }
         return files;
     }
-    static void extract(const fs::path& file, const fs::path& dest, const JSON& meta) {
-        auto z = openZip(file);
-        need(z, "离线包无法打开");
-        struct Handle {
-            unzFile z;
-            ~Handle() { unzClose(z); }
-        } handle{z};
+    // Both the desktop extractor and the browser's streamed file writer
+    // must enforce the same member list before writing anything.
+    static std::map<Str, uint64_t> inspect(unzFile z, const JSON& meta) {
         std::map<Str, uint64_t> entries;
         bool lunar = false;
-        uint64_t total = 0;
         char path[256]{};
         unz_file_info64 info{};
         auto current = [&]() {
@@ -123,7 +118,6 @@ struct Offline {
                      info.uncompressed_size <= (4ULL << 30),
                  "离线包包含重复或异常文件");
             entries[key] = info.uncompressed_size;
-            total += info.uncompressed_size;
         }
         auto allowed = manifest(lunar, meta, true);
         for (auto& key : manifest(lunar, meta, false)) {
@@ -133,6 +127,19 @@ struct Offline {
         allowed.insert("cache/mercury_bdr_tiles.sqlite");
         for (auto& e : entries)
             need(allowed.count(e.first), "离线包包含清单以外的文件");
+        return entries;
+    }
+    static void extract(const fs::path& file, const fs::path& dest, const JSON& meta) {
+        auto z = openZip(file);
+        need(z, "离线包无法打开");
+        struct Handle {
+            unzFile z;
+            ~Handle() { unzClose(z); }
+        } handle{z};
+        auto entries = inspect(z, meta);
+        uint64_t total = 0;
+        for (auto& e : entries)
+            total += e.second;
         need(total <= fs::space(dest).available, "本机可用空间不足以解压离线数据包");
         fs::create_directory(dest / "cache");
         fs::create_directory(dest / "kernels");

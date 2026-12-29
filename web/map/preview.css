@@ -141,7 +141,6 @@
   overflow: hidden;
   container-type: size;
 }
-.phase-card:focus-within { border-color: var(--accent-line); }
 .phase-bar {
   position: absolute;
   z-index: 1;
@@ -281,8 +280,11 @@
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 .phase-disc:active { cursor: grabbing; }
+/* Keep Tab focus visible without framing a disc clicked or touched for panning. */
+html[data-ui] .phase-disc canvas[data-pointer-focus] { outline: none; }
 .phase-disc canvas {
   position: absolute;
   inset: 0;
@@ -396,23 +398,20 @@
 @media (max-width: 900px), (max-width: 950px) and (pointer: coarse) {
   #phase-index-toggle { display: grid; width: 30px; height: 30px; padding: 0; place-items: center; }
   #phase-index-toggle svg { width: 18px; height: 18px; }
-  .previewing #map-shell { display: flex; flex-direction: column; gap: var(--ui-gap); }
+  .previewing #map-shell { display: flex; flex-direction: column; gap: var(--ui-gap); overflow-y: auto; }
   .previewing #map-left { position: static; width: auto; overflow: visible; flex: none; }
   .previewing #map-left .brand, #preview-controls .map-window-head { display: none; }
   .previewing #map-left .planet-nav { margin: 0; }
   .previewing #map-left .planet-nav a { padding-block: 7px; }
-  #phase-preview { flex: 1 1 0; }
+  #phase-preview { flex: 1 1 0; min-height: 212px; }
   #preview-controls #map-observer {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(275px, 100%), 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: end;
     gap: 5px 12px;
     padding: 8px;
   }
-  #preview-controls .observer-row { margin: 0; }
-  #preview-controls .map-observer-time { grid-template-columns: minmax(0, 1fr) 64px; }
-  #preview-controls .time-nudge { display: grid; grid-template-columns: repeat(9, 1fr); gap: 3px; }
-  #preview-controls .time-nudge button { padding: 0; height: 27px; }
+  #preview-controls #map-observer > * { min-width: 0; margin: 0; }
   #preview-controls #ephemeris-error { grid-column: 1 / -1; margin: 0; }
 }
 
@@ -475,17 +474,88 @@
   .phase-card.expanded .phase-slider { width: clamp(165px, 100cqw - 340px, 226px); }
 }
 @media (max-width: 900px) and (max-height: 682px), (max-width: 950px) and (pointer: coarse) and (max-height: 682px) {
-  .previewing #map-left { z-index: 2; }
-  #preview-controls { overflow: visible; position: relative; }
-  #preview-observer { display: block; width: 100%; height: 28px; color: var(--ink-dim); border: 0; }
+  #preview-observer { display: block; width: 100%; min-height: 36px; color: var(--ink-dim); border: 0; }
   #preview-observer::after { content: ' ▾'; }
+  #preview-observer[aria-expanded=true]::after { content: ' ▴'; }
   #preview-observer[aria-expanded=false] ~ #map-observer { display: none; }
+}
+/* The observer opens below both navigation controls in landscape, leaving
+   the tools and the sky chart in flow even when the keyboard is up. */
+@media (min-width: 510px) and (max-width: 900px) and (max-height: 450px),
+       (min-width: 901px) and (max-width: 950px) and (max-height: 450px) and (pointer: coarse) {
+  .previewing #map-left { flex-flow: row wrap; }
+  .previewing #map-left .planet-nav { flex: 1; }
+  #preview-controls { display: contents; }
+  #preview-observer { width: auto; padding-inline: 6px; }
   #preview-controls #map-observer {
-    position: absolute;
-    inset: 100% 0 auto;
+    flex: 0 0 100%;
     background: var(--panel);
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--line);
     border-radius: var(--window-radius);
-    box-shadow: var(--ui-shadow);
   }
+}
+
+@media (max-width: 560px) {
+  #preview-controls #map-observer {
+    grid-template-columns: minmax(0,1fr);
+    gap: 7px;
+    padding: 7px;
+  }
+}
+@media (orientation: portrait) and (max-width: 560px) {
+  .previewing #map-shell {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  .previewing #map-left .planet-nav {
+    display: grid;
+    grid-template-columns: repeat(5,minmax(0,1fr));
+    gap: 5px;
+  }
+  .previewing #map-left .planet-nav a {
+    display: grid;
+    place-items: center;
+    min-height: 36px;
+    padding: 3px 1px;
+    white-space: nowrap;
+  }
+  #phase-preview { min-height: 306px; }
+  .preview-head:has(#preview-phase-tools:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) minmax(0,1.3fr) minmax(0,.86fr);
+    gap: 6px;
+    padding: 6px;
+  }
+  .preview-head:has(#preview-phase-tools:not([hidden])) #preview-tabs {
+    grid-area: 1 / 1 / 2 / -1;
+    margin-right: 46px;
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    gap: 6px;
+  }
+  #preview-phase-tools { display: contents; }
+  #preview-phase-tools #phase-index-toggle {
+    grid-area: 1 / 3;
+    justify-self: end;
+    width: 40px;
+    height: 38px;
+  }
+  #preview-phase-tools label { grid-area: 2 / 2; min-width: 0; }
+  #preview-phase-tools label span { display: none; }
+  #preview-scale { grid-area: 2 / 1; }
+  #preview-reset { grid-area: 2 / 3; }
+  .preview-head:has(#preview-phase-tools:not([hidden])) #preview-tabs button,
+  #preview-phase-tools :is(select,#preview-reset) {
+    height: 38px;
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    padding: 0 4px;
+    font-size: 13px;
+  }
+  #preview-phase-tools select { text-align: center; text-align-last: center; }
+  .preview-head:has(#sky-tools:not([hidden])) #preview-tabs button { padding-inline: 5px; }
+}
+@media (orientation: portrait) and (max-width: 360px) {
+  #preview-phase-tools :is(select,#preview-reset) { padding-inline: 1px; font-size: 12px; }
 }

@@ -435,12 +435,7 @@ button.sky-row > span:first-child::before {
 @media (max-width: 950px) and (max-height: 700px) {
   #sky-view #sky-index { display: none; }
 }
-/* Short landscape screens need room for all five targets on the left. */
 @media (min-width: 480px) and (max-width: 900px) and (max-height: 450px) {
-  .previewing:has(#sky-view:not([hidden])) #map-left { position: relative; inset: auto; flex-direction: row; }
-  .previewing:has(#sky-view:not([hidden])) #map-left .planet-nav { flex: 1; }
-  .previewing:has(#sky-view:not([hidden])) #preview-controls { position: static; }
-  .previewing:has(#sky-view:not([hidden])) #preview-observer { flex: 1; }
   #sky-readout { flex-basis: 230px; font-size: 11px; line-height: 1.45; }
 }
 @media (max-height: 720px) {

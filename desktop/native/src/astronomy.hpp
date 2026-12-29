@@ -443,7 +443,10 @@ struct Astronomy {
         Vec center = eph.position(id, t);
         Vec solar = eph.position(10, eph.emission(10, c.t, c.observer));
         Vec diff = c.observer - center;
-        double solarTime = k == 8 ? t : eph.emission(10, t, center);
+        // For the sky-only bodies the illumination below uses the apparent
+        // Sun. A second light-time iteration out to Neptune would need data
+        // from before the first supported UTC day.
+        double solarTime = k >= 4 ? t : eph.emission(10, t, center);
         Vec light = k == 8 ? diff : eph.position(10, solarTime) - center;
         double distance;
         Vec view = apparent(center, c, &distance);

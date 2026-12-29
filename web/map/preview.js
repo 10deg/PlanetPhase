@@ -2,6 +2,11 @@
    Miniature catalogues are loaded only when the user turns on labels. */
 window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFor, navigate, writeHash, paintRange}) {
   const O = window.PlanetObservation;
+  const pages = window.planetsDesktop?.pages;
+  function setLink(link, path) {
+    if (pages) pages.setLink(link,path);
+    else link.href = path;
+  }
   const page = $('phase-preview');
   const controls = $('map-observer');
   const orientation = $('preview-orientation');
@@ -15,7 +20,20 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
   const grid = $('preview-grid');
   const index = $('phase-index');
   const narrow = matchMedia('(max-width: 900px), (max-width: 950px) and (pointer: coarse)');
+  const nav = $('preview-entry').closest('.planet-nav');
+  function placeNavigation() {
+    // On phones the sidebar is a closed drawer. Move the existing controls,
+    // including their handlers and disabled state, out of it on a full map.
+    if (narrow.matches && page.hidden) {
+      $('map-shell').before(nav);
+      $('preview-entry').setAttribute('aria-label','返回总览');
+    } else {
+      $('preview-controls').before(nav);
+      $('preview-entry').removeAttribute('aria-label');
+    }
+  }
   function layoutIndex() {
+    placeNavigation();
     if (narrow.matches) index.setAttribute('popover', 'auto');
     else index.removeAttribute('popover');
   }
@@ -142,8 +160,10 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
     const button = e.currentTarget;
     button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'));
   });
-  page.addEventListener('pointerdown', () => {
-    $('preview-observer').setAttribute('aria-expanded', 'false');
+  controls.addEventListener('focusin', () => {
+    // A phone keyboard can make a tall viewport short enough to show the
+    // disclosure. Never collapse the field that is currently being edited.
+    if (!page.hidden && narrow.matches) $('preview-observer').setAttribute('aria-expanded', 'true');
   });
   function params(common, useSky = skyOpen) {
     const query = useSky ? sky.params(common) : new URLSearchParams(common);
@@ -308,6 +328,7 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
   }
 
   async function loadImage(url) {
+    if (pages) return pages.loadImage(url);
     const image = new Image();
     image.src = url;
     await image.decode();
@@ -719,7 +740,7 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
           event.altKey || event.shiftKey) return;
       event.preventDefault();
       updateLink(card);
-      navigate(card.link.getAttribute('href'));
+      navigate(pages ? pages.target(card.link) : card.link.getAttribute('href'));
     });
     root.addEventListener('click', e => {
       const button = e.target.closest('button');
@@ -786,9 +807,13 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
       Object.assign(view, home);
       redraw(card);
     });
+    canvas.addEventListener('blur', () => canvas.removeAttribute('data-pointer-focus'));
     disc.addEventListener('pointerdown', e => {
       if (e.button || !card.report || pointers.size >= 2) return;
       e.preventDefault();
+      // Explicit focus keeps the arrow/zoom shortcuts working after a drag.
+      // Browsers may match :focus-visible even for this pointer-driven focus.
+      canvas.setAttribute('data-pointer-focus', '');
       canvas.focus({preventScroll: true});
       disc.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, point(e));
@@ -871,23 +896,23 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
     dest.set('dark', String(view.darkside));
     if (view.mirror) dest.set('mirror', view.mirror);
     else dest.delete('mirror');
-    if (card.report && !card.root.hasAttribute('aria-busy')) link.href = '/' + body + '#' + dest;
+    if (card.report && !card.root.hasAttribute('aria-busy')) setLink(link,'/' + body + '#' + dest);
     else link.removeAttribute('href');
-    if (tab.pathname === previousMap?.pathname) {
+    if ((pages ? '/' + body : tab.pathname) === previousMap?.pathname) {
       // The former map tab always returns to its own camera.
       const original = new URLSearchParams(previousMap.hash.slice(1));
       for (const [key, value] of sharedParams) {
         if (!['dark', 'mirror', 'orientation'].includes(key)) original.set(key, value);
       }
-      tab.hash = original.toString();
-    } else tab.hash = dest.toString();
+      setLink(tab,'/' + body + '#' + original);
+    } else setLink(tab,'/' + body + '#' + dest);
   }
 
   function links(common) {
     sharedParams = common;
     // The main entry always opens phases. Explicit sky links and browser
     // history can still restore a particular sky view.
-    $('preview-entry').href = '/preview#' + params(common, false);
+    setLink($('preview-entry'),'/preview#' + params(common, false));
     for (const card of cards.values()) updateLink(card);
   }
 
@@ -938,7 +963,6 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
 
   function refresh(params, error) {
     cancel();
-    $('preview-observer').textContent = '观测信息　' + $('when').value.replace('T', ' ');
     lastParams = new URLSearchParams(params);
     lastError = error;
     activeRequest = new AbortController();
@@ -984,6 +1008,7 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
       $('preview-controls').hidden = false;
       for (const tab of tabs) tab.removeAttribute('aria-current');
       page.hidden = false;
+      placeNavigation();
       document.body.classList.add('previewing');
     }
     switchTab(params.get('sky') === '1', params);
@@ -1017,9 +1042,10 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
     $('map-window-observer').append(controls);
     controls.hidden = folded;
     page.hidden = true;
+    placeNavigation();
     $('preview-controls').hidden = true;
     $('preview-entry').removeAttribute('aria-current');
-    for (const tab of tabs) if (tab.hasAttribute('href')) tab.hash = '';
+    for (const tab of tabs) if (tab.hasAttribute('href')) setLink(tab,'/' + tab.dataset.planet);
     document.body.classList.remove('previewing');
   }
 

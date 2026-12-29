@@ -39,6 +39,7 @@
   const emptySource = () => ({ key: '', pixels: null, bounds: null, pending: null, error: '' });
   const $ = (id) => document.getElementById(id);
   const desktop = window.planetsDesktop;
+  const pages = desktop?.pages;
   if (desktop) document.documentElement.dataset.desktop = '';
   let labelScale = 1;
   const TILE = G.TILE_SIZE;
@@ -206,7 +207,7 @@
     const entry = $('moon-entry');
     entry.removeAttribute('href');
     entry.setAttribute('aria-disabled', 'true');
-    entry.title = '总览可查看月相。把 PlanetPhase-moon-map.zip 放入程序旁的 Data 文件夹，重启即可打开完整月图。';
+    entry.title = pages?.moonHint || '总览可查看月相。把 PlanetPhase-moon-map.zip 放入程序旁的 Data 文件夹，重启即可打开完整月图。';
   }
   const preview = window.createPhasePreview({$, planets: PLANETS, displayDefaults, api, basisFor, navigate,
     writeHash, paintRange: workspace.paintRange});
@@ -478,7 +479,9 @@
         if (surfaceMode().cloud) thumb.src = cloudPreview(key === 'synthetic');
         else {
           const source = key === 'color' ? state.health.defaultTexture : state.health.textures[key];
-          thumb.src = source.cache.max_zoom > 0 ? tileURL(1, 3, 0, key) : tileURL(0, 1, 0, key);
+          const url = source.cache.max_zoom > 0 ? tileURL(1, 3, 0, key) : tileURL(0, 1, 0, key);
+          if (pages) pages.assignImage(thumb, url);
+          else thumb.src = url;
         }
       }
       place();
@@ -936,12 +939,23 @@
     requestRender();
   }
 
+  // Only the native datetime-local field stores the observation time.
+  // Keep its compact readout and the two collapsed views in step immediately,
+  // even before the ephemeris calculation finishes.
+  function syncObservationTime() {
+    const text = $('when').value.replace('T', ' ');
+    $('when-display').textContent = text || '选择时间';
+    $('time-summary').textContent = text || '观测时间';
+    $('preview-observer').textContent = text ? '观测信息　' + text : '观测信息';
+  }
+
   function updateObserverDefaults() {
     if (!$('when')) return;
     const tz = parseTz($('tz').value) ?? 8;
     const now = new Date(Date.now() + tz * 3600 * 1000);
     const text = now.toISOString().slice(0, 16);
     $('when').value = text;
+    syncObservationTime();
   }
 
   function parseTz(text) {
@@ -970,6 +984,7 @@
     const next = localWhenValue(minutes);
     if (next && $('when')) {
       $('when').value = next;
+      syncObservationTime();
       scheduleEphemeris();
     }
   }
@@ -1037,6 +1052,7 @@
 
   function restoreObserver(params) {
     for (const id of observerFields) if (params.has(id)) $(id).value = params.get(id);
+    syncObservationTime();
     workspace.updateMapHemispheres();
     state.observation.mirror = ['h', 'v'].includes(params.get('mirror')) ? params.get('mirror') : '';
     const dark = params.get('dark');
@@ -1066,7 +1082,9 @@
       history.replaceState(history.state, '', '#' + preview.params(phase));
       return;
     }
-    $('preview-entry').href = '/preview#' + preview.params(phase, false);
+    const overview = '/preview#' + preview.params(phase, false);
+    if (pages) pages.setLink($('preview-entry'),overview);
+    else $('preview-entry').href = overview;
     const params = new URLSearchParams();
     params.set('p', state.projection);
     if (state.observation.mirror) params.set('mirror', state.observation.mirror);
@@ -1136,14 +1154,14 @@
     const selected = state.pendingSelection?.id ?? state.selected?.id;
     if (selected != null) params.set('sel', selected);
     const next = '#' + params.toString();
-    if (window.location.hash !== next) {
+    if (location.hash !== next) {
       history.replaceState(null, '', next);
     }
   }
 
   function readHash() {
-    if (!window.location.hash || window.location.hash.length < 2) return null;
-    const params = new URLSearchParams(window.location.hash.slice(1));
+    if (!location.hash || location.hash.length < 2) return null;
+    const params = new URLSearchParams(location.hash.slice(1));
     const result = {};
     if (MODES.includes(params.get('p'))) {
       result.projection = params.get('p');
@@ -3873,7 +3891,8 @@
       requestRender();
     };
     image.onerror = () => fail('高程图请求或解码失败');
-    image.src = api('dem.png?' + request);
+    if (pages) pages.assignImage(image, api('dem.png?' + request));
+    else image.src = api('dem.png?' + request);
     return true;
   }
 
@@ -4041,7 +4060,6 @@
       node.title = topo ? '站心 · 点击统一切换到地心' : '地心 · 点击统一切换到站心';
     }
     $('phase-summary').textContent = PLANETS[state.planet].name + ' · ' + $('mi-illum').textContent;
-    $('time-summary').textContent = $('when').value.replace('T', ' ') || '观测时间';
     $('mi-subsolar').textContent = report ? G.formatCoord(...report.subsolar) : '—';
     $('mi-alt').classList.toggle('below-horizon', Boolean(report && report.altitude_deg < 0));
   }
@@ -4255,6 +4273,8 @@
   }
 
   function applyHealth(health) {
+    // Pages can ship a new UI while retaining the desktop map bundle.
+    if (pages?.version) health.version = pages.version;
     health.textures ||= {};
     health.defaultTexture = {cache: health.cache, color: health.color, color_fallback: health.color_fallback};
     state.health = health;
@@ -4383,7 +4403,7 @@
   }
 
   function planetFromURL() {
-    const path = window.location.pathname.replace(/^\/|\/$/g, '');
+    const path = location.pathname.replace(/^\/|\/$/g, '');
     return Object.hasOwn(PLANETS, path) ? path : 'mars';
   }
 
@@ -4555,7 +4575,7 @@
       event.preventDefault();
       if (preview.active) return $('preview-phases').click();
       writeHash();
-      navigate($('preview-entry').pathname + $('preview-entry').hash);
+      navigate(pages ? pages.target($('preview-entry')) : $('preview-entry').pathname + $('preview-entry').hash);
     });
     wirePlanetInfo();
     wireCompactControls();
@@ -4577,11 +4597,11 @@
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         const planet = link.dataset.planet;
-        if (preview.active) return navigate(link.pathname + link.hash);
+        if (preview.active) return navigate(pages ? pages.target(link) : link.pathname + link.hash);
         if (planet === state.planet) return;
         writeHash();
         clearTimeout(state.hashTimer);
-        history.pushState(null, '', link.pathname);
+        history.pushState(null, '', pages ? '/' + planet : link.pathname);
         switchPlanet(planet, null, true);
       });
     }
@@ -4743,6 +4763,8 @@
       if (state.selectedMark || state.selected) flyTo(state.selectedMark || state.selected);
     });
     $('features-refresh').addEventListener('click', () => loadFeatures(true));
+    $('when').addEventListener('input', syncObservationTime);
+    $('when').addEventListener('change', syncObservationTime);
     for (const id of observerFields) {
       $(id).addEventListener('input', () => { if (preview.active) scheduleEphemeris(); });
       $(id).addEventListener('change', () => { if (!preview.active) scheduleEphemeris(); });

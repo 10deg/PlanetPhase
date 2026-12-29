@@ -1,12 +1,28 @@
 <img src="web/map/lunarmap.png" align="right" width="100" height="100" alt="PlanetPhase · 掠月星群">
 
-# PlanetPhase · 行星地图 1.1.0
+# PlanetPhase · 行星地图
 
-在桌面应用或本地浏览器中比较月球、水星、金星和火星的相位，查看太阳、月亮和七颗行星相对地平线的位置，或进入单个天体的地图搜索地貌、测量距离和导出图片。
+在手机或电脑上比较月球、水星、金星和火星的相位，查看太阳、月亮和七颗行星相对地平线的位置，或进入单个天体的地图搜索地貌、测量距离和导出图片。
 
-[下载桌面版](https://github.com/10deg/PlanetPhase/releases) · [1.1.0 更新说明](CHANGELOG.md) · [桌面版使用手册](desktop/native/USAGE.md) · [网页版快速开始](#网页版快速开始) · [编译 C++ 桌面版](desktop/native/README.md)
+**[打开 Pages 1.1.3](https://10deg.github.io/PlanetPhase/)** · [下载桌面版 1.1.0](https://github.com/10deg/PlanetPhase/releases/tag/v1.1.0) · [月面地图补充包](https://10deg.github.io/PlanetPhase/PlanetPhase-moon-map.zip) · [更新记录](CHANGELOG.md)
+
+## Pages 离线网页版 1.1.3
+
+直接用浏览器打开[总览](https://10deg.github.io/PlanetPhase/)，无需安装程序或启动本地服务。观测计算和地图绘制在本机完成。内置百年 DE440s 星历，覆盖 1976 年 12 月 27 日至 2076 年 12 月 27 日 UTC。
+
+1. **准备离线使用**　首次联网打开时，四个盘面出现后即可操作。其余地图和星历在后台缓存，基础文件共约 22.73 MiB。手机看屏幕顶部的进度条，电脑看版本号旁的百分比。等待进度消失后，用同一浏览器离线打开原网址。下载中断可点「重试缓存」。
+2. **调整时间与地点**　在「观测信息」设置经纬度、海拔、当地时间和 UTC 偏移量。手机点日期即可打开系统选择器，点时钟回到此刻。窄屏下时间加减按钮分成两行，同一列步长相同。
+3. **从总览进入地图**　点盘面标题旁的地图图标，或直接打开[水星](https://10deg.github.io/PlanetPhase/#/mercury)、[金星](https://10deg.github.io/PlanetPhase/#/venus)、[火星](https://10deg.github.io/PlanetPhase/#/mars)。手机上点顶栏「‹ 总览」返回，收起地图工具后仍能切换天体。点地图右下角的时间可重新设置观测条件。
+4. **添加月面地图**　总览已包含低分辨率月相和地形光照。需要详细月图时，点灰色「月球」选择「下载并启用」，另需约 54.26 MiB。已有桌面版月图 ZIP 可直接选「导入本地 ZIP」，无需解压。
+5. **保存与分享**　调时间、缩放、拖动或切换朝向时，地址栏保持简短，在当前标签页刷新可恢复视图。要分享观测条件和视角，请使用地图右栏的「复制视图链接」。完整链接会包含观测地点。
+
+从 1.1.2 升级时，联网打开原网址，等待后台更新后刷新即可。请保留现有站点数据，已缓存的地图、星历和月图补充包可继续使用。换浏览器或清理存储前请先导出标签。
+
+[Pages 操作与排查](pages/README.md) · [构建 Pages 和单文件 HTML](pages/BUILD.md) · [静态部署分支](https://github.com/10deg/PlanetPhase/tree/gh-pages) · [本地 Python 服务](#网页版快速开始)
 
 ## 轻量桌面版
+
+当前桌面版本为 **1.1.0**。[桌面使用手册](desktop/native/USAGE.md) · [编译 C++ 桌面版](desktop/native/README.md)
 
 基础包可离线使用，内置七颗行星的轻量数据、月相总览和覆盖 1976 年 12 月 27 日至 2076 年 12 月 27 日 UTC 的 DE440s 星历。只使用桌面版时，下载平台对应的基础 ZIP 即可。详细月图可单独安装。
 
@@ -52,16 +68,19 @@ PlanetPhase/
 
 ## 源码目录
 
-仓库保留网页版和桌面版的源文件、压缩地貌名录、数据处理工具和回归测试。构建桌面版时，界面和基础数据会打进 Windows 可执行文件或 Mac 应用包。外部原始影像、高程、星历及第三方依赖按下文准备。
+`main` 保存 Pages、桌面版、本地 Python 服务的源文件以及构建和测试脚本。`gh-pages` 保存浏览器直接使用的网页、离线分包和可选月图。构建桌面版时，界面和基础数据会打进 Windows 可执行文件或 Mac 应用包。
 
 | 目录 | 内容 |
 | --- | --- |
+| [pages](pages) | Pages 的 WebAssembly 接口、后台计算、浏览器存储、离线缓存、打包和回归测试 |
 | [desktop/native](desktop/native) | C++17 数据服务、Windows 与 macOS 窗口、构建和验证脚本 |
 | [web/map](web/map) | 网页和桌面版共用的界面、投影、光照与交互 |
 | [src](src) 和 [tools](tools) | Python 数据服务、星历处理、影像及高程转换 |
 | [data](data) 和 [tests](tests) | 地貌标注、独立数据包说明和回归测试 |
 
 ## 网页版快速开始
+
+以下步骤用于在本机运行 Python 数据服务、处理原始高程和纹理。直接观测请打开 [Pages](https://10deg.github.io/PlanetPhase/)。后文的 `127.0.0.1:8770` 示例链接需要本地服务。
 
 使用 Python 3.9–3.12。在含 `requirements.txt` 的项目根目录创建虚拟环境并安装依赖。
 
@@ -234,6 +253,8 @@ mkdir -p kernels
 分享链接中的 `basemap=synthetic` 会恢复合成选项。若接收端缺少对应缓存，地图会自动切回默认底图。
 
 ## 回归测试
+
+Pages 构建完成后运行 `python -B pages/verify.py`，验证手机触屏布局、视图链接、月图补充包、离线重启与单文件模式。依赖和可选测试见 [Pages 构建与测试](pages/BUILD.md)。
 
 在项目根目录运行 `.venv/bin/python -m pytest -q`、`node web/test_geo.js`、`node web/test_observation.js`、`node web/test_feature_tags.js` 和 `node web/test_sky.js`。如需验证浏览器交互，准备四个天体的缓存并启动本地服务，在装有 Playwright 和 Chromium 的 Node.js 环境运行 `node tests/map_ui.cjs 8770`。可通过 `CHROMIUM_PATH` 指定浏览器可执行文件。
 

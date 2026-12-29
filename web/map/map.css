@@ -787,6 +787,8 @@ button.map-detail-toggle::before { order: 1; }
 }
 .map-observer-position { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .map-observer-time { grid-template-columns: minmax(0, 1fr) 54px; }
+.observer-when { display: contents; }
+.when-face { display: none; }
 #map-observer label {
   min-width: 0;
   color: var(--muted);
@@ -978,6 +980,128 @@ button.map-detail-toggle::before { order: 1; }
   #light-nudges [data-nudge="-1440"] { grid-area: 1 / 3; }
   #light-nudges [data-nudge="-10080"] { grid-area: 1 / 4; }
   #time-now { grid-row: 1 / 3; grid-column: 5; height: 100%; }
+}
+/* Both the overview and the map drawer host the same observer. Use the
+   available column width, which can be much smaller than the viewport. */
+@media (max-width: 900px), (max-width: 950px) and (pointer: coarse) {
+  #map-observer {
+    --observer-height: 36px;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  #map-observer .observer-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    align-items: end;
+  }
+  #map-observer .observer-row label {
+    min-width: 0;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  #map-observer .map-observer-time {
+    grid-template-rows: auto auto;
+    row-gap: 3px;
+    align-items: stretch;
+  }
+  #map-observer .map-observer-time label {
+    display: grid;
+    grid-row: 1 / 3;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: subgrid;
+    row-gap: 3px;
+  }
+  .map-observer-time label:first-child { grid-column: span 2; }
+  #map-observer .observer-row input {
+    box-sizing: border-box;
+    min-inline-size: 0;
+    max-width: 100%;
+    height: var(--observer-height);
+    margin-top: 3px;
+    padding-inline: 5px;
+    font-size: 16px;
+    line-height: normal;
+  }
+  #map-observer .map-observer-time input {
+    margin: 0;
+    min-height: var(--observer-height);
+    height: 100%;
+  }
+  #map-observer .time-nudge {
+    grid-column: 1 / -1;
+    gap: 6px;
+    margin: 0;
+  }
+  #map-observer .time-nudge button {
+    padding: 0;
+    min-height: var(--observer-height);
+    font-size: 12px;
+    line-height: 1;
+    touch-action: manipulation;
+  }
+  #time-now svg { width: 16px; height: 16px; }
+  @container (max-width: 344px) {
+    #map-observer .time-nudge {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 4px;
+    }
+    #light-nudges [data-nudge="-1"] { grid-area: 1 / 1; }
+    #light-nudges [data-nudge="-60"] { grid-area: 1 / 2; }
+    #light-nudges [data-nudge="-1440"] { grid-area: 1 / 3; }
+    #light-nudges [data-nudge="-10080"] { grid-area: 1 / 4; }
+    #time-now { grid-area: 1 / 5 / 3; height: 100%; }
+  }
+  @container (max-width: 260px) {
+    #map-observer .observer-row label { font-size: 11px; }
+    #map-observer .observer-row input { padding-inline: 2px; }
+    #map-observer .when-face svg { display: none; }
+  }
+}
+/* Mobile date pickers have platform-specific minimum widths and date
+   formats. Keep the native picker as the hit target, inside a bounded
+   24-hour readout. The desktop date editor stays unchanged. */
+@media (pointer: coarse) and (max-width: 950px) {
+  .observer-when {
+    display: grid;
+    position: relative;
+    min-width: 0;
+    overflow: hidden;
+    border-radius: var(--ui-radius);
+  }
+  .when-face {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    min-height: var(--observer-height);
+    border: 1px solid var(--line);
+    border-radius: inherit;
+    background: var(--field-bg);
+    color: var(--ink);
+    padding-inline: 5px;
+    font-size: clamp(13px, 6.3cqi, 16px);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .when-face svg { flex: none; color: var(--ink-dim); }
+  #map-observer .observer-when #when {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    opacity: 0;
+    touch-action: manipulation;
+  }
+  #when::-webkit-calendar-picker-indicator {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+  }
+  .observer-when:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
 }
 .map-window[data-map-window="left"] .field { margin: 4px 0; }
 .map-window[data-map-window="left"] .field-pair { gap: 6px; margin: 4px 0; }
@@ -1796,4 +1920,99 @@ html[data-ui] :is(#zoom-label, #fact-zoom) .zoom-factor {
     #map-header .header-actions button:not(#zoom-factor) { min-width: 32px; height: 38px; margin: 0; }
     #map-header .map-view-actions { margin-left: auto; }
   }
+}
+
+/* The phone's only route back to the overview must stay outside both the
+   collapsible tool tray and the side drawer. Full screen remains opt-in. */
+body > .planet-nav {
+  display: grid;
+  grid-template-columns: 1.16fr repeat(4,minmax(0,1fr));
+  gap: 5px;
+  margin: max(5px,env(safe-area-inset-top)) 6px 0;
+  flex: none;
+}
+body > .planet-nav a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  gap: 5px;
+  padding: 0 2px;
+  white-space: nowrap;
+  font-size: 14px;
+  touch-action: manipulation;
+}
+body > .planet-nav #preview-entry { color: var(--accent-ink); }
+body > .planet-nav #preview-entry::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 0 1.6px 1.6px;
+  transform: rotate(45deg);
+}
+body.map-fullscreen > .planet-nav { display: none; }
+@media (max-height: 480px) {
+  body > .planet-nav a { min-height: 36px; }
+}
+@media (max-width: 560px) and (orientation: portrait) {
+  .map-tools { --map-inset: 4px; --header-control-height: 36px; }
+  #map-header { margin-right: 0; --grip-room: 45px; }
+  #map-header-grip { width: 40px; height: 42px; }
+  #map-header .map-find { width: calc(100% - var(--grip-room)); }
+  #map-header #measure-home { width: 100%; }
+  #map-header .header-actions {
+    display: grid;
+    grid-template-columns: repeat(6,minmax(0,1fr));
+    gap: 4px;
+    width: 100%;
+  }
+  #map-header .map-utilities {
+    display: grid;
+    grid-column: 1 / 5;
+    grid-template-columns: 1.1fr .9fr 2fr 1fr;
+    gap: 3px;
+  }
+  #map-header .header-actions:has(#disk-mirrors[hidden]) .map-utilities { grid-column: 1 / -1; }
+  #map-header .map-view-actions, #map-header .header-view-actions { display: contents; }
+  #map-header #disk-mirrors {
+    grid-column: 5 / -1;
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    gap: 4px;
+  }
+  #map-header #zoom-out { grid-area: 2 / 1; }
+  #map-header .header-actions #zoom-label { min-width: 0; }
+  #map-header #zoom-label .zoom-level { display: none; }
+  html[data-ui] #map-header .header-actions button:not(#zoom-factor),
+  html[data-ui] #map-header .header-actions #measure-options {
+    width: 100%;
+    min-width: 0;
+    min-height: 36px;
+    height: 36px;
+    margin: 0;
+    padding: 0;
+  }
+  #map-header #fit span { display: none; }
+  #map-header #fit svg { display: block; }
+}
+/* Keep touch tools clear of the disc on shorter phones. Reclaim the space
+   immediately when the tray is folded or the map goes full screen. */
+@media (max-width: 560px) and (orientation: portrait),
+       (max-width: 950px) and (max-height: 500px) and (orientation: landscape) {
+  body:not(.map-fullscreen) > .planet-nav + .map-shell:has(#map-header:not([hidden])) .map-stage {
+    margin-top: clamp(0px, 2 * var(--phone-bar, 0px) + min(86vw, 86dvh) + 84px - 100dvh,
+                      var(--phone-bar, 0px) + 10px);
+  }
+}
+@media (min-width: 750px) and (max-width: 950px) and (max-height: 500px) {
+  #map-header { flex-direction: row; margin-right: var(--grip-room); }
+  #map-header .map-find { flex: 1 1 0; max-width: 338px; }
+  #map-header #fit span { display: none; }
+  #map-header #fit svg { display: block; }
+}
+@media (min-width: 750px) and (max-width: 820px) and (max-height: 500px) {
+  #map-header #labels-toggle svg { display: none; }
+  #map-header .map-navigation { --bar-control: 32px; }
+  #map-header .header-actions, #map-header .header-view-actions { gap: 2px; }
 }

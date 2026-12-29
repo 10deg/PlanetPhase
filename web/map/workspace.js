@@ -323,8 +323,11 @@ window.createMapWorkspace = function ({$, state, clamp, render, resizeCanvas, se
       const frame = stage.getBoundingClientRect();
       if (!frame.width) return;
       const bar = header.getBoundingClientRect();
-      if (header.style.getPropertyValue('--tools-height') !== bar.height + 'px')
-        header.style.setProperty('--tools-height', bar.height + 'px');
+      const toolsHeight = bar.height + 'px';
+      if (stage.style.getPropertyValue('--phone-bar') !== toolsHeight)
+        stage.style.setProperty('--phone-bar', toolsHeight);
+      if (header.style.getPropertyValue('--tools-height') !== toolsHeight)
+        header.style.setProperty('--tools-height', toolsHeight);
       if (!notices.offsetHeight && !sun.offsetHeight) return;
       const top = Math.max(frame.top + 12, bar.bottom + 8);
       // When the panels scroll together, only their viewport covers the map.
@@ -365,7 +368,9 @@ window.createMapWorkspace = function ({$, state, clamp, render, resizeCanvas, se
       position();
       return;
     }
-    const sizes = new ResizeObserver(position);
+    // Reserving room for the toolbar can resize the stage itself. Apply the
+    // new layout outside the current ResizeObserver notification cycle.
+    const sizes = new ResizeObserver(() => requestAnimationFrame(position));
     for (const node of [stage, header, sun, notices, drawers, ...panels]) sizes.observe(node);
     const moves = new MutationObserver(position);
     for (const node of panels) {
