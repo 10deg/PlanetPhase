@@ -795,6 +795,8 @@ button.map-detail-toggle::before { order: 1; }
 }
 .map-observer-position { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .map-observer-time { grid-template-columns: minmax(0, 1fr) 54px; }
+.observer-when { display: contents; }
+.when-face { display: none; }
 #map-observer label {
   min-width: 0;
   color: var(--muted);
@@ -986,6 +988,128 @@ button.map-detail-toggle::before { order: 1; }
   #light-nudges [data-nudge="-1440"] { grid-area: 1 / 3; }
   #light-nudges [data-nudge="-10080"] { grid-area: 1 / 4; }
   #time-now { grid-row: 1 / 3; grid-column: 5; height: 100%; }
+}
+/* Both the overview and the map drawer host the same observer. Use the
+   available column width, which can be much smaller than the viewport. */
+@media (max-width: 900px), (max-width: 950px) and (pointer: coarse) {
+  #map-observer {
+    --observer-height: 36px;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  #map-observer .observer-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    align-items: end;
+  }
+  #map-observer .observer-row label {
+    min-width: 0;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  #map-observer .map-observer-time {
+    grid-template-rows: auto auto;
+    row-gap: 3px;
+    align-items: stretch;
+  }
+  #map-observer .map-observer-time label {
+    display: grid;
+    grid-row: 1 / 3;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: subgrid;
+    row-gap: 3px;
+  }
+  .map-observer-time label:first-child { grid-column: span 2; }
+  #map-observer .observer-row input {
+    box-sizing: border-box;
+    min-inline-size: 0;
+    max-width: 100%;
+    height: var(--observer-height);
+    margin-top: 3px;
+    padding-inline: 5px;
+    font-size: 16px;
+    line-height: normal;
+  }
+  #map-observer .map-observer-time input {
+    margin: 0;
+    min-height: var(--observer-height);
+    height: 100%;
+  }
+  #map-observer .time-nudge {
+    grid-column: 1 / -1;
+    gap: 6px;
+    margin: 0;
+  }
+  #map-observer .time-nudge button {
+    padding: 0;
+    min-height: var(--observer-height);
+    font-size: 12px;
+    line-height: 1;
+    touch-action: manipulation;
+  }
+  #time-now svg { width: 16px; height: 16px; }
+  @container (max-width: 344px) {
+    #map-observer .time-nudge {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 4px;
+    }
+    #light-nudges [data-nudge="-1"] { grid-area: 1 / 1; }
+    #light-nudges [data-nudge="-60"] { grid-area: 1 / 2; }
+    #light-nudges [data-nudge="-1440"] { grid-area: 1 / 3; }
+    #light-nudges [data-nudge="-10080"] { grid-area: 1 / 4; }
+    #time-now { grid-area: 1 / 5 / 3; height: 100%; }
+  }
+  @container (max-width: 260px) {
+    #map-observer .observer-row label { font-size: 11px; }
+    #map-observer .observer-row input { padding-inline: 2px; }
+    #map-observer .when-face svg { display: none; }
+  }
+}
+/* Mobile date pickers have platform-specific minimum widths and date
+   formats. Keep the native picker as the hit target, inside a bounded
+   24-hour readout. The desktop date editor stays unchanged. */
+@media (pointer: coarse) and (max-width: 950px) {
+  .observer-when {
+    display: grid;
+    position: relative;
+    min-width: 0;
+    overflow: hidden;
+    border-radius: var(--ui-radius);
+  }
+  .when-face {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    min-height: var(--observer-height);
+    border: 1px solid var(--line);
+    border-radius: inherit;
+    background: var(--field-bg);
+    color: var(--ink);
+    padding-inline: 5px;
+    font-size: clamp(13px, 6.3cqi, 16px);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .when-face svg { flex: none; color: var(--ink-dim); }
+  #map-observer .observer-when #when {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    opacity: 0;
+    touch-action: manipulation;
+  }
+  #when::-webkit-calendar-picker-indicator {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+  }
+  .observer-when:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
 }
 .map-window[data-map-window="left"] .field { margin: 4px 0; }
 .map-window[data-map-window="left"] .field-pair { gap: 6px; margin: 4px 0; }
@@ -2542,23 +2666,20 @@ html[data-ui] .phase-disc canvas[data-pointer-focus] { outline: none; }
 @media (max-width: 900px), (max-width: 950px) and (pointer: coarse) {
   #phase-index-toggle { display: grid; width: 30px; height: 30px; padding: 0; place-items: center; }
   #phase-index-toggle svg { width: 18px; height: 18px; }
-  .previewing #map-shell { display: flex; flex-direction: column; gap: var(--ui-gap); }
+  .previewing #map-shell { display: flex; flex-direction: column; gap: var(--ui-gap); overflow-y: auto; }
   .previewing #map-left { position: static; width: auto; overflow: visible; flex: none; }
   .previewing #map-left .brand, #preview-controls .map-window-head { display: none; }
   .previewing #map-left .planet-nav { margin: 0; }
   .previewing #map-left .planet-nav a { padding-block: 7px; }
-  #phase-preview { flex: 1 1 0; }
+  #phase-preview { flex: 1 1 0; min-height: 212px; }
   #preview-controls #map-observer {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(275px, 100%), 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: end;
     gap: 5px 12px;
     padding: 8px;
   }
-  #preview-controls .observer-row { margin: 0; }
-  #preview-controls .map-observer-time { grid-template-columns: minmax(0, 1fr) 64px; }
-  #preview-controls .time-nudge { display: grid; grid-template-columns: repeat(9, 1fr); gap: 3px; }
-  #preview-controls .time-nudge button { padding: 0; height: 27px; }
+  #preview-controls #map-observer > * { min-width: 0; margin: 0; }
   #preview-controls #ephemeris-error { grid-column: 1 / -1; margin: 0; }
 }
 
@@ -2621,28 +2742,38 @@ html[data-ui] .phase-disc canvas[data-pointer-focus] { outline: none; }
   .phase-card.expanded .phase-slider { width: clamp(165px, 100cqw - 340px, 226px); }
 }
 @media (max-width: 900px) and (max-height: 682px), (max-width: 950px) and (pointer: coarse) and (max-height: 682px) {
-  .previewing #map-left { z-index: 2; }
-  #preview-controls { overflow: visible; position: relative; }
-  #preview-observer { display: block; width: 100%; height: 28px; color: var(--ink-dim); border: 0; }
+  #preview-observer { display: block; width: 100%; min-height: 36px; color: var(--ink-dim); border: 0; }
   #preview-observer::after { content: ' ▾'; }
+  #preview-observer[aria-expanded=true]::after { content: ' ▴'; }
   #preview-observer[aria-expanded=false] ~ #map-observer { display: none; }
+}
+/* The observer opens below both navigation controls in landscape, leaving
+   the tools and the sky chart in flow even when the keyboard is up. */
+@media (min-width: 510px) and (max-width: 900px) and (max-height: 450px),
+       (min-width: 901px) and (max-width: 950px) and (max-height: 450px) and (pointer: coarse) {
+  .previewing #map-left { flex-flow: row wrap; }
+  .previewing #map-left .planet-nav { flex: 1; }
+  #preview-controls { display: contents; }
+  #preview-observer { width: auto; padding-inline: 6px; }
   #preview-controls #map-observer {
-    position: absolute;
-    inset: 100% 0 auto;
+    flex: 0 0 100%;
     background: var(--panel);
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--line);
     border-radius: var(--window-radius);
-    box-shadow: var(--ui-shadow);
   }
 }
 
-/* Keep the phone controls in normal flow, including when a short viewport
-   exposes the observation disclosure. Native date fields can be very wide. */
+@media (max-width: 560px) {
+  #preview-controls #map-observer {
+    grid-template-columns: minmax(0,1fr);
+    gap: 7px;
+    padding: 7px;
+  }
+}
 @media (orientation: portrait) and (max-width: 560px) {
   .previewing #map-shell {
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
-    overflow-y: auto;
   }
   .previewing #map-left .planet-nav {
     display: grid;
@@ -2656,31 +2787,6 @@ html[data-ui] .phase-disc canvas[data-pointer-focus] { outline: none; }
     padding: 3px 1px;
     white-space: nowrap;
   }
-  #preview-controls #map-observer {
-    position: static;
-    grid-template-columns: minmax(0,1fr);
-    gap: 7px;
-    padding: 7px;
-    border: 0;
-    box-shadow: none;
-  }
-  #preview-controls #map-observer > * { min-width: 0; margin: 0; }
-  #preview-controls #map-observer .map-observer-time {
-    grid-template-columns: minmax(0,1fr) clamp(62px,20vw,86px);
-  }
-  #preview-controls #map-observer input {
-    min-inline-size: 0;
-    max-width: 100%;
-    height: 32px;
-    font-size: 14px;
-  }
-  #preview-controls #map-observer .time-nudge {
-    grid-template-columns: repeat(9,minmax(0,1fr));
-    gap: clamp(2px,1vw,5px);
-  }
-  #preview-controls .time-nudge button { height: 32px; font-size: 11px; }
-  #preview-observer { height: 36px; }
-  #preview-observer[aria-expanded=true]::after { content: ' ▴'; }
   #phase-preview { min-height: 306px; }
   .preview-head:has(#preview-phase-tools:not([hidden])) {
     display: grid;
@@ -2720,7 +2826,6 @@ html[data-ui] .phase-disc canvas[data-pointer-focus] { outline: none; }
 }
 @media (orientation: portrait) and (max-width: 360px) {
   #preview-phase-tools :is(select,#preview-reset) { padding-inline: 1px; font-size: 12px; }
-  #preview-controls #map-observer #when { padding-inline: 2px; font-size: 12px; }
 }
 
 </style>
@@ -3162,12 +3267,7 @@ button.sky-row > span:first-child::before {
 @media (max-width: 950px) and (max-height: 700px) {
   #sky-view #sky-index { display: none; }
 }
-/* Short landscape screens need room for all five targets on the left. */
 @media (min-width: 480px) and (max-width: 900px) and (max-height: 450px) {
-  .previewing:has(#sky-view:not([hidden])) #map-left { position: relative; inset: auto; flex-direction: row; }
-  .previewing:has(#sky-view:not([hidden])) #map-left .planet-nav { flex: 1; }
-  .previewing:has(#sky-view:not([hidden])) #preview-controls { position: static; }
-  .previewing:has(#sky-view:not([hidden])) #preview-observer { flex: 1; }
   #sky-readout { flex-basis: 230px; font-size: 11px; line-height: 1.45; }
 }
 @media (max-height: 720px) {
@@ -3322,10 +3422,19 @@ html[data-ui] .header-actions #tag-visible[data-mode="only"] {
           </label>
         </div>
         <div class="observer-row map-observer-time">
-          <label>观测时间 <span class="en">Date and time</span>
-            <input id="when" type="datetime-local" step="60" min="1800-01-01T00:00" max="2200-12-31T23:59">
+          <label><span>观测时间 <span class="en">Date and time</span></span>
+            <span class="observer-when">
+              <input id="when" type="datetime-local" step="60" min="1800-01-01T00:00" max="2200-12-31T23:59">
+              <span class="when-face" aria-hidden="true">
+                <span id="when-display"></span>
+                <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round">
+                  <rect x="3" y="5" width="18" height="16" rx="2"/>
+                  <path d="M7 3v4m10-4v4M3 10h18"/>
+                </svg>
+              </span>
+            </span>
           </label>
-          <label>时区 UTC
+          <label><span>时区 UTC</span>
             <input id="tz" type="text" inputmode="text" value="+8" size="5" title="UTC 偏移，如 +8 或 +05:30">
           </label>
         </div>
@@ -10497,10 +10606,10 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
     const button = e.currentTarget;
     button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'));
   });
-  page.addEventListener('pointerdown', () => {
-    // An inline observer panel must not move the pressed button before click.
-    if (matchMedia('(orientation: portrait) and (max-width: 560px)').matches) return;
-    $('preview-observer').setAttribute('aria-expanded', 'false');
+  controls.addEventListener('focusin', () => {
+    // A phone keyboard can make a tall viewport short enough to show the
+    // disclosure. Never collapse the field that is currently being edited.
+    if (!page.hidden && narrow.matches) $('preview-observer').setAttribute('aria-expanded', 'true');
   });
   function params(common, useSky = skyOpen) {
     const query = useSky ? sky.params(common) : new URLSearchParams(common);
@@ -11300,7 +11409,6 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
 
   function refresh(params, error) {
     cancel();
-    $('preview-observer').textContent = '观测信息　' + $('when').value.replace('T', ' ');
     lastParams = new URLSearchParams(params);
     lastError = error;
     activeRequest = new AbortController();
@@ -12873,12 +12981,23 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
     requestRender();
   }
 
+  // Only the native datetime-local field stores the observation time.
+  // Keep its compact readout and the two collapsed views in step immediately,
+  // even before the ephemeris calculation finishes.
+  function syncObservationTime() {
+    const text = $('when').value.replace('T', ' ');
+    $('when-display').textContent = text || '选择时间';
+    $('time-summary').textContent = text || '观测时间';
+    $('preview-observer').textContent = text ? '观测信息　' + text : '观测信息';
+  }
+
   function updateObserverDefaults() {
     if (!$('when')) return;
     const tz = parseTz($('tz').value) ?? 8;
     const now = new Date(Date.now() + tz * 3600 * 1000);
     const text = now.toISOString().slice(0, 16);
     $('when').value = text;
+    syncObservationTime();
   }
 
   function parseTz(text) {
@@ -12907,6 +13026,7 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
     const next = localWhenValue(minutes);
     if (next && $('when')) {
       $('when').value = next;
+      syncObservationTime();
       scheduleEphemeris();
     }
   }
@@ -12974,6 +13094,7 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
 
   function restoreObserver(params) {
     for (const id of observerFields) if (params.has(id)) $(id).value = params.get(id);
+    syncObservationTime();
     workspace.updateMapHemispheres();
     state.observation.mirror = ['h', 'v'].includes(params.get('mirror')) ? params.get('mirror') : '';
     const dark = params.get('dark');
@@ -15981,7 +16102,6 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
       node.title = topo ? '站心 · 点击统一切换到地心' : '地心 · 点击统一切换到站心';
     }
     $('phase-summary').textContent = PLANETS[state.planet].name + ' · ' + $('mi-illum').textContent;
-    $('time-summary').textContent = $('when').value.replace('T', ' ') || '观测时间';
     $('mi-subsolar').textContent = report ? G.formatCoord(...report.subsolar) : '—';
     $('mi-alt').classList.toggle('below-horizon', Boolean(report && report.altitude_deg < 0));
   }
@@ -16685,6 +16805,8 @@ window.createPhasePreview = function ({$, planets, displayDefaults, api, basisFo
       if (state.selectedMark || state.selected) flyTo(state.selectedMark || state.selected);
     });
     $('features-refresh').addEventListener('click', () => loadFeatures(true));
+    $('when').addEventListener('input', syncObservationTime);
+    $('when').addEventListener('change', syncObservationTime);
     for (const id of observerFields) {
       $(id).addEventListener('input', () => { if (preview.active) scheduleEphemeris(); });
       $(id).addEventListener('change', () => { if (!preview.active) scheduleEphemeris(); });
