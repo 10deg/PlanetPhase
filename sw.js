@@ -1,7 +1,7 @@
 'use strict';
 const root = self.registration.scope;
 const prefix = 'planetphase:' + root + ':';
-const cacheName = prefix + 'fb776cfee18ff0a3';
+const cacheName = prefix + '1.1.1-673ff464cbbb13ed';
 const base = new URL('./index.html', root).href;
 const paths = ["data-e6cc79b971467a72.bin", "wasm-a0db8de09f0e1574.bin", "index.html", "icon-192.png", "icon-512.png", "manifest.webmanifest"].map(file => new URL(file, root).href);
 self.addEventListener('install', event => {
