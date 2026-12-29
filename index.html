@@ -4990,13 +4990,13 @@ async function launchPages(startUI, config) {
   }
 
   try {
-    let offline = file;
+    let serviceWorker;
     if (!file && 'serviceWorker' in navigator) {
       try {
-        await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
+        serviceWorker = navigator.serviceWorker;
+        await serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
         // The local shell still runs if the browser disables background storage.
-        await Promise.race([navigator.serviceWorker.ready,new Promise(resolve=>setTimeout(resolve,10000))]);
-        offline = !!navigator.serviceWorker.controller;
+        await Promise.race([serviceWorker.ready,new Promise(resolve=>setTimeout(resolve,10000))]);
       } catch (err) { console.warn('未能安装离线缓存',err); }
     }
     const [wasm,bundle] = await Promise.all([asset('wasm'),asset('data')]);
@@ -5012,7 +5012,12 @@ async function launchPages(startUI, config) {
     startUI(localFetch, route, routeHistory);
     moonSettings(ready);
     const info = $('map-version');
-    info.title = file ? '单文件离线版' : offline ? '基础数据已缓存，可离线打开' : '浏览器未确认离线缓存';
+    const showCacheStatus = () => {
+      info.title = file ? '单文件离线版' : serviceWorker?.controller ? '基础数据已缓存，可离线打开' : '浏览器未确认离线缓存';
+    };
+    // A slow first install may finish after the UI has started.
+    serviceWorker?.addEventListener('controllerchange', showCacheStatus);
+    showCacheStatus();
     if (ready.warnings.length) {
       blank.hidden = false;
       blank.textContent = ready.warnings.join(' ') + ' 点击关闭';
