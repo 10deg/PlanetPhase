@@ -200,11 +200,11 @@ struct LunarFiles {
             fs::remove(tiles, ec);
         }
     }
-    explicit LunarFiles(bool folder) {
-        auto manifest = JSON::parse(load("MapData/moon-addon.json"));
+    LunarFiles(const fs::path& root, bool folder) {
+        auto manifest = JSON::parse(bundled("MapData/moon-addon.json"));
         auto read = [&](Str name) {
             auto path = "MoonData/" + name;
-            Bytes data = folder ? load(path) : readzip(moonPackage, path.c_str());
+            Bytes data = folder ? load(root / path) : readzip(root / moonPackage, path.c_str());
             const auto& m = manifest.at(name);
             need(m.at("bytes") == data.size() && m.at("sha256") == sha256(data), "月面补充包校验失败");
             return data;
@@ -220,16 +220,21 @@ struct Service : Sources {
     std::unique_ptr<LunarFiles> moon;
     std::map<Str, Bytes> catalogues;
     explicit Service(fs::path p = {}) : Sources(std::move(p)) {
-        for (bool folder : {true, false}) {
-            if (folder ? !fs::is_directory("MoonData") : !fs::is_regular_file(moonPackage))
-                continue;
-            try {
-                moon = std::make_unique<LunarFiles>(folder);
-                break;
-            } catch (const std::exception&) {
-                warning = "月面补充包校验失败，已保留月相总览。";
+        bool invalid = false;
+        for (const auto& root : {dataDirectory(), fs::current_path()}) {
+            for (bool folder : {false, true}) {
+                try {
+                    if (folder ? !fs::is_directory(root / "MoonData") : !fs::is_regular_file(root / moonPackage))
+                        continue;
+                    moon = std::make_unique<LunarFiles>(root, folder);
+                    return;
+                } catch (const std::exception&) {
+                    invalid = true;
+                }
             }
         }
+        if (invalid)
+            warning += "月面补充包校验失败，已保留月相总览。";
     }
     const JSON& metadata(int k) const { return meta.at(!k && moon ? "detailed" : codes[k]); }
     int level(int k) const {
@@ -378,10 +383,10 @@ struct Service : Sources {
         auto& buf = catalogues[id];
         if (!buf.empty())
             return {buf, "application/json"};
-        auto obj = JSON::parse(!k && moon ? moon->features : load("MapData/" + key + "_features.json"));
-        auto landmarks = JSON::parse(load("MapData/landmarks.json")).at(key);
+        auto obj = JSON::parse(!k && moon ? moon->features : bundled("MapData/" + key + "_features.json"));
+        auto landmarks = JSON::parse(bundled("MapData/landmarks.json")).at(key);
         auto scores = !k && moon ? JSON::parse(moon->ranks)
-                      : k        ? JSON::parse(load("MapData/prominence.json")).at(key)
+                      : k        ? JSON::parse(bundled("MapData/prominence.json")).at(key)
                                  : JSON::object();
         std::set<Str> enabled;
         JSON classes = metadata(k).at("classes"), summary = JSON::object();
@@ -606,9 +611,16 @@ struct Service : Sources {
         if (t != "color" && !metadata(k).at("health").at("textures").contains(t))
             return failure("无效的纹理来源", 404);
         Str key = Str(codes[k]) + (t == "color" ? "" : "_" + t);
-        Str path = hd.tiles.contains(key) ? hd.cache(key + "_tiles.sqlite").u8string()
-                   : !k && moon           ? moon->tiles.u8string()
-                                          : "MapData/" + key + "_tiles.sqlite";
+        // Built-in pyramids have at most ten tiles each. Read them directly from
+        // the executable or app bundle, without extracting a database at startup.
+        if (!hd.tiles.contains(key) && (k || !moon)) {
+            if (z > level(k))
+                return failure("没有此瓦片", 404);
+            auto data = bundled("Tiles/" + key + fmt("-%d-%d-%d.webp", z, x, y));
+            need(data.size() > 12, "空瓦片");
+            return {std::move(data), "image/webp"};
+        }
+        Str path = hd.tiles.contains(key) ? hd.cache(key + "_tiles.sqlite").u8string() : moon->tiles.u8string();
         Store db;
         need(sqlite3_open_v2(path.c_str(), &db.db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK, "SQLite");
         need(sqlite3_prepare_v2(db.db, "SELECT data FROM tiles WHERE z=? AND x=? AND y=?", -1, &db.stmt,
@@ -668,30 +680,30 @@ struct Service : Sources {
                     return tile(k, action, args);
             }
             if (page) {
-                Str html = stringOf(load("Interface/index.html"));
+                Str html = stringOf(bundled("Interface/index.html"));
                 if (!moon)
                     html.insert(html.find("<html ") + 6, "data-moon-preview ");
                 html.insert(html.find("</head>"), "<script src=\"/static/bridge.js\"></script>");
                 return response(html, "text/html; charset=utf-8");
             }
             if (path == "/favicon.svg")
-                return {load("Interface/favicon.svg"), "image/svg+xml"};
+                return {bundled("Interface/favicon.svg"), "image/svg+xml"};
             if (path.find("/static/") == 0) {
                 Str name = path.substr(8);
                 if (name == jupiterName && !hd.folder.empty() && fs::is_regular_file(hd.cache(name)))
                     return {load(hd.cache(name)), "image/jpeg"};
                 if (name == "jupiter-pia07782.jpg")
-                    return {load("MapData/" + name), "image/jpeg"};
+                    return {bundled("MapData/" + name), "image/jpeg"};
                 for (int i = 5; i <= 7; i++)
                     if (name == Str(codes[i]) + "-schematic.png")
-                        return {load("MapData/" + name), "image/png"};
+                        return {bundled("MapData/" + name), "image/png"};
                 static const std::set<Str> files = {
                     "lunarmap.png",     "map.css",         "moon-ui.css", "sky.css",           "preview.css",
                     "feature-tags.css", "map.js",          "geo.js",      "observation.js",    "labels.js",
                     "workspace.js",     "map-tools.js",    "preview.js",  "sky-projection.js", "saturn.js",
                     "sky.js",           "feature-tags.js", "bridge.js"};
                 if (files.count(name))
-                    return {load("Interface/" + name), name == "lunarmap.png" ? "image/png"
+                    return {bundled("Interface/" + name), name == "lunarmap.png" ? "image/png"
                                                        : name.substr(name.size() - 3) == "css"
                                                            ? "text/css"
                                                            : "text/javascript"};

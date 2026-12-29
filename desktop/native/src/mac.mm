@@ -63,6 +63,12 @@ static pp::Reply desktop(NSURLRequest* request, Change& job) {
             if (!action.reset()) {
                 NSOpenPanel* picker = [NSOpenPanel openPanel];
                 picker.title = str(action.title());
+                auto data = dataDirectory();
+                std::error_code ec;
+                if (fs::is_directory(data, ec))
+                    picker.directoryURL = [NSURL fileURLWithFileSystemRepresentation:data.c_str()
+                                                                         isDirectory:YES
+                                                                       relativeToURL:nil];
                 picker.allowsMultipleSelection = NO;
                 picker.canChooseDirectories = NO;
                 picker.allowedContentTypes = action.dem()   ? @[ UTTypeTIFF ]

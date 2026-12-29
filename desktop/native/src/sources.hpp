@@ -63,7 +63,7 @@ struct StagedFolder {
 
 struct Sources {
     Astronomy astro;
-    JSON meta = JSON::parse(load("Interface/metadata.json"));
+    JSON meta = JSON::parse(bundled("Interface/metadata.json"));
     Offline hd;
     fs::path profile, imports;
     JSON entries = JSON::object();
@@ -128,8 +128,8 @@ struct Sources {
                 {"start", Date::from(ep.startUTC).date()},
                 {"end", Date::from(ep.endUTC - 1).date()}};
     }
-    fs::path defaultKernel() const {
-        return hd.folder.empty() ? fs::path("MapData/de440s.bsp") : hd.folder / spkName;
+    Ephemeris defaultKernel() const {
+        return hd.folder.empty() ? Ephemeris(bundled("MapData/de440s.bsp")) : Ephemeris(hd.folder / spkName);
     }
     void activate(Offline data) {
         if (!entries.contains("spk"))
@@ -197,8 +197,11 @@ struct Sources {
             activate(std::move(data));
         };
         try {
-            if (fs::is_regular_file(offlineName)) {
-                auto sig = signature(offlineName);
+            auto portable = dataDirectory() / offlineName;
+            if (!fs::is_regular_file(portable))
+                portable = fs::current_path() / offlineName;
+            if (fs::is_regular_file(portable)) {
+                auto sig = signature(portable);
                 if (entries.contains("portable") && entries.at("portable").at("archive") == sig) {
                     try {
                         restore("portable");
@@ -206,11 +209,11 @@ struct Sources {
                     } catch (...) {
                     }
                 }
-                importPack(offlineName, "portable", sig);
+                importPack(portable, "portable", sig);
                 return;
             }
         } catch (...) {
-            warning = "程序旁的高清离线数据包校验失败，已保留原地图。";
+            warning = "高清离线数据包校验失败，已保留原地图。";
         }
         if (entries.contains("offline")) {
             try {

@@ -1,9 +1,6 @@
 #pragma once
 #include "assets.hpp"
 #include <set>
-#ifdef _WIN32
-#include <iowin32.h>
-#endif
 namespace planet {
 inline constexpr auto offlineName = "PlanetPhase-offline-data.zip";
 inline constexpr auto spkName = "kernels/de440s.bsp";
@@ -102,13 +99,7 @@ struct Offline {
         return files;
     }
     static void extract(const fs::path& file, const fs::path& dest, const JSON& meta) {
-#ifdef _WIN32
-        zlib_filefunc64_def io{};
-        fill_win32_filefunc64W(&io);
-        auto z = unzOpen2_64(file.c_str(), &io);
-#else
-        auto z = unzOpen64(file.c_str());
-#endif
+        auto z = openZip(file);
         need(z, "离线包无法打开");
         struct Handle {
             unzFile z;

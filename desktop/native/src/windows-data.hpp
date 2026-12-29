@@ -1,5 +1,19 @@
 #pragma once
 namespace planet {
+static Bytes nativeResource(WORD id) {
+    auto module = GetModuleHandleW(nullptr);
+    auto handle = FindResourceW(module, MAKEINTRESOURCEW(id), RT_RCDATA);
+    need(handle != nullptr, "缺少内置资源");
+    auto size = SizeofResource(module, handle);
+    auto data = LoadResource(module, handle);
+    auto first = data ? static_cast<const u8*>(LockResource(data)) : nullptr;
+    need(first && size, "内置资源读取失败");
+    return Bytes(first, first + size);
+}
+Bytes bundled(const Str& name) {
+    static const auto ids = JSON::parse(nativeResource(100)).get<std::map<Str, WORD>>();
+    return nativeResource(ids.at(name));
+}
 static void check(HRESULT hr) {
     need(SUCCEEDED(hr), "Windows graphics operation failed");
 }

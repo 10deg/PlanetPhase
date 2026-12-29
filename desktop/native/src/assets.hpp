@@ -6,6 +6,7 @@
 #include <fstream>
 #ifdef _WIN32
 #include <winsqlite/winsqlite3.h>
+#include <iowin32.h>
 #else
 #include <sqlite3.h>
 #endif
@@ -27,7 +28,7 @@ struct Image {
 // PH01 stores the two height bytes as a reversible 16-bit prediction
 // residual. The third channel (validity / fill flags) is kept verbatim.
 inline Image unpackDEM(const std::string& path) {
-    Bytes data = load(path);
+    Bytes data = bundled(path);
     need(data.size() > 12 && !std::memcmp(data.data(), "PH01", 4), "DEM header");
     Image out;
     out.resize(get<uint32_t>(data, 4), get<uint32_t>(data, 8));
@@ -74,14 +75,23 @@ struct Store {
             sqlite3_close(db);
     }
 };
-inline Bytes readzip(const char* name, const char* member) {
+inline unzFile openZip(const fs::path& path) {
+#ifdef _WIN32
+    zlib_filefunc64_def io{};
+    fill_win32_filefunc64W(&io);
+    return unzOpen2_64(path.c_str(), &io);
+#else
+    return unzOpen64(path.c_str());
+#endif
+}
+inline Bytes readzip(const fs::path& name, const char* member) {
     struct OpenZip {
         unzFile file;
         ~OpenZip() {
             if (file)
                 unzClose(file);
         }
-    } archive{unzOpen64(name)};
+    } archive{openZip(name)};
     unzFile z = archive.file;
     need(z && unzLocateFile(z, member, 1) == UNZ_OK, member);
     unz_file_info64 info{};
@@ -140,5 +150,7 @@ Str sha256(const Bytes& data);
 Image decodeImage(const Bytes& bytes, bool raw = false);
 fs::path temporaryDB(const Bytes& data);
 fs::path profileFile();
+// The executable sets its parent directory before creating the service.
+inline fs::path dataDirectory() { return fs::current_path() / "Data"; }
 inline constexpr auto moonPackage = "PlanetPhase-moon-map.zip";
 } // namespace planet

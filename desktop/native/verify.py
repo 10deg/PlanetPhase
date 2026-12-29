@@ -104,9 +104,14 @@ def call(get, action, body="mars", path=None, success=True):
 def check_sources(test_pack=None):
     with tempfile.TemporaryDirectory(dir=WORK, prefix="地形 导入 ") as tmp:
         here = Path(tmp)
-        (here / "MapData").symlink_to(build.common / "MapData")
-        (here / "Interface").symlink_to(WORK / "Interface")
-        (here / ADD.name).symlink_to(ADD)
+        app = here / "PlanetPhase.app/Contents"
+        app.mkdir(parents=True)
+        (app / "Resources").symlink_to(build.builtin)
+        extras = here / "Data"
+        extras.mkdir()
+        (extras / ADD.name).symlink_to(ADD)
+        # Invalid legacy packages must not shadow the selected Data directory.
+        (here / ADD.name).write_bytes(b"broken")
         bsp = ROOT / ".cache/desktop-build/de440s.bsp"
         if not bsp.exists():
             bsp = ROOT / "kernels/de440s.bsp"
@@ -192,12 +197,49 @@ def check_sources(test_pack=None):
                 assert status == 200 and name.decode() == expected
                 assert get(json.dumps({"export": kind, "bytes": [1, 2, 3]}))[0] == 400
         if test_pack:
-            (here / "PlanetPhase-offline-data.zip").symlink_to(test_pack)
+            (here / "PlanetPhase-offline-data.zip").write_bytes(b"broken")
+            (extras / "PlanetPhase-offline-data.zip").symlink_to(test_pack)
             with local(here) as get:
-                assert health("mars")["offline_pack"] == "PlanetPhase-offline-data.zip"
+                assert health("mars")["offline_pack"] == "PlanetPhase-offline-data.zip" and not health("mars").get("offline_error")
             with local(here) as get:
                 assert health("mars")["cache"]["max_zoom"] == 6
         print("Reset, persistence, all map routes, exports and offline data passed", flush=True)
+
+
+def windows_assets(exe):
+    """Read the actual PE RCDATA entries, including the name index used by FindResourceW."""
+    def u32(offset):
+        return struct.unpack_from("<I", exe, offset)[0]
+
+    def u16(offset):
+        return struct.unpack_from("<H", exe, offset)[0]
+
+    pe = u32(0x3C)
+    assert exe[pe:pe+4] == b"PE\0\0" and u16(pe+24) == 0x20B
+    table = pe + 24 + u16(pe + 20)
+    sections = [struct.unpack_from("<IIII", exe, table + 40 * i + 8) for i in range(u16(pe + 6))]
+
+    def file_offset(rva):
+        for _, start, size, pos in sections:
+            if start <= rva < start + size:
+                return pos + rva - start
+        raise ValueError("Resource address outside PE sections")
+
+    base = file_offset(u32(pe + 24 + 112 + 8 * 2))
+
+    def entries(offset):
+        pos = base + (offset & 0x7FFFFFFF)
+        count = u16(pos + 12) + u16(pos + 14)
+        return dict(struct.unpack_from("<II", exe, pos + 16 + 8 * i) for i in range(count))
+
+    raw = {}
+    for ident, languages in entries(entries(0)[10]).items():
+        (offset,) = entries(languages).values()
+        start = file_offset(u32(base + offset))
+        raw[ident] = exe[start:start + u32(base + offset + 4)]
+    index = json.loads(raw.pop(100))
+    assert set(index.values()) == set(raw) and len(index) == len(raw)
+    return {name: raw[ident] for name, ident in index.items()}
 
 
 def check_packages():
@@ -218,20 +260,18 @@ def check_packages():
                 and not k.endswith((".dll", ".lmap", ".py"))
                 for k in z.namelist()
             )
-            hashes.append(
-                {
-                    k: sha256(z.read(k)).digest()
-                    for k in z.namelist()
-                    if "/MapData/" in k or "/Interface/" in k
-                }
-            )
-            for key, digest in json.loads((WORK / "resource-hashes.json").read_text()).items():
-                assert hashes[-1]["PlanetPhase/Interface/" + key].hex() == digest
-            meta = json.loads(z.read("PlanetPhase/Interface/metadata.json"))
-            assert all(m["health"]["version"] == build.VERSION for m in meta.values())
-            assert f'id="map-version">{build.VERSION}</span>' in z.read("PlanetPhase/Interface/index.html").decode()
+            program = "PlanetPhase.exe" if os == "windows-x64" else "PlanetPhase.app"
+            assert {name.split("/")[1] for name in z.namelist()} == {"Data", program}
+            assert {name for name in z.namelist() if name.startswith("PlanetPhase/Data/")} == {
+                "PlanetPhase/Data/README.md", "PlanetPhase/Data/NOTICE.txt"
+            }
+            assert z.read("PlanetPhase/Data/README.md") == (build.base / "USAGE.md").read_bytes()
+            notices = z.read("PlanetPhase/Data/NOTICE.txt")
+            for p in [build.common / "LICENSE", *(build.common / "notices").iterdir()]:
+                assert p.read_bytes() in notices
             if os == "windows-x64":
                 exe = z.read("PlanetPhase/PlanetPhase.exe")
+                resources = windows_assets(exe)
                 major, minor, patch = map(int, build.VERSION.split("."))
                 fixed = struct.pack("<II", (major << 16) | minor, patch << 16)
                 assert struct.pack("<II", 0xFEEF04BD, 0x10000) + fixed * 2 in exe
@@ -243,9 +283,24 @@ def check_packages():
                     text=True,
                 )
                 assert "IMAGE_FILE_MACHINE_AMD64" in info and "python" not in info.lower()
-                assert "PlanetPhase/notices/webview2-LICENSE.txt" in z.namelist()
-        print(os, path.stat().st_size, flush=True)
-    assert hashes[0] == hashes[1] and len(hashes[0]) == 51
+                for notice in ("LICENSE.txt", "NOTICE.txt"):
+                    assert (build.sdk / notice).read_bytes() in notices
+            else:
+                prefix = "PlanetPhase/PlanetPhase.app/Contents/Resources/"
+                resources = {k[len(prefix):]: z.read(k) for k in z.namelist() if k.startswith(prefix)}
+                resources.pop("PlanetPhase.icns")
+            hashes.append({k: sha256(v).digest() for k, v in resources.items()})
+            for key, digest in json.loads((WORK / "resource-hashes.json").read_text()).items():
+                assert hashes[-1]["Interface/" + key].hex() == digest
+            meta = json.loads(resources["Interface/metadata.json"])
+            assert all(m["health"]["version"] == build.VERSION for m in meta.values())
+            assert f'id="map-version">{build.VERSION}</span>' in resources["Interface/index.html"].decode()
+            assert not any("wac" in k.lower() or k.endswith((".sqlite", ".lmap")) for k in resources)
+        print(os, path.stat().st_size, len(resources), "internal resources", flush=True)
+    assert hashes[0] == hashes[1] == {
+        p.relative_to(build.builtin).as_posix(): sha256(p.read_bytes()).digest()
+        for p in build.builtin.rglob("*") if p.is_file()
+    }
     with tempfile.TemporaryDirectory(dir=WORK, prefix="月球 地图 ") as tmp:
         subprocess.run(["ditto", "-x", "-k", path, tmp], check=True)
         folder = Path(tmp) / "PlanetPhase"
@@ -268,13 +323,34 @@ def check_packages():
             print(count, "WKWebView checks passed", flush=True)
 
         exe = app / "Contents/MacOS/PlanetPhase"
+        data = folder / "Data"
+        data.rename(folder / "saved")
         run([exe, "--smoke-test"], 7)
-        (folder / ADD.name).write_bytes(b"bad")
+        assert set(folder.iterdir()) == {app, folder / "saved"}
+        (folder / "saved").rename(data)
+        archive = data / ADD.name
+        archive.write_bytes(b"bad")
         with local(folder) as get:
             assert b"data-moon-preview" in get("/preview")[2]
             assert json.loads(get("/api/map/mars/health")[2])["offline_error"]
-        (folder / ADD.name).unlink()
-        (folder / ADD.name).symlink_to(ADD)
+            for file in (build.builtin / "Tiles").glob("*.webp"):
+                key, z, x, y = file.stem.split("-")
+                planet, _, texture = key.partition("_")
+                url = f"/api/map/{planet}/tile/{z}/{x}/{y}.jpg?texture={texture or 'color'}"
+                status, mime, payload = get(url)
+                assert status == 200 and payload == file.read_bytes(), url
+        archive.unlink()
+        legacy = folder / ADD.name
+        legacy.symlink_to(ADD)
+        with local(folder) as get:
+            assert b"data-moon-preview" not in get("/preview")[2]
+        legacy.unlink()
+        with ZipFile(ADD) as package:
+            package.extractall(data, [k for k in package.namelist() if k.startswith("MoonData/")])
+        with local(folder) as get:
+            assert get("/api/map/moon/tile/5/31/23.jpg?texture=lunar")[0] == 200
+        shutil.rmtree(data / "MoonData")
+        archive.symlink_to(ADD)
         run([exe, "--smoke-test"], 9)
         run([WORK / "test", "--verify-exports"], 9)
         assert json.loads((folder / "mars-feature-tags.json").read_text())["version"] == 4
@@ -291,8 +367,16 @@ def capture(pw, cpp, full, root):
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         install = Path(tmp) / "PlanetPhase"
         if cpp:
+            # Exercise the Windows resource bytes with the shared native service.
+            base = install / "PlanetPhase.app/Contents/Resources"
             with ZipFile(WINDOWS_ZIP) as z:
-                z.extractall(tmp)
+                resources = windows_assets(z.read("PlanetPhase/PlanetPhase.exe"))
+            for name, data in resources.items():
+                assert name.split("/")[0] in {"Interface", "MapData", "Tiles"} and ".." not in name
+                target = base / name
+                target.parent.mkdir(exist_ok=True, parents=True)
+                target.write_bytes(data)
+            (install / "Data").mkdir()
         else:
             app = install / "resources/app"
             (app / "desktop").mkdir(parents=True)
@@ -305,7 +389,7 @@ def capture(pw, cpp, full, root):
             grids.rename(install / "MapData")
             shutil.copyfile(build.common / "MapData/de440s.bsp", install / "MapData/de440s.bsp")
         if full:
-            shutil.copyfile(ADD, install / ADD.name)
+            shutil.copyfile(ADD, (install / "Data" if cpp else install) / ADD.name)
         with (local if cpp else desktop)(install) as get:
             if cpp:
                 check_workflow(pw, get, full)

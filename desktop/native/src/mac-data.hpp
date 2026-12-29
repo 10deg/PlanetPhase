@@ -1,5 +1,14 @@
 #pragma once
 namespace planet {
+Bytes bundled(const Str& name) {
+#ifdef INTERFACE_TEST
+    // The test host runs from the build directory against a staged release.
+    return load(fs::current_path() / "PlanetPhase.app/Contents/Resources" / name);
+#else
+    static const fs::path resources = NSBundle.mainBundle.resourceURL.fileSystemRepresentation;
+    return load(resources / name);
+#endif
+}
 Str sha256(const Bytes& data) {
     u8 digest[CC_SHA256_DIGEST_LENGTH];
     CC_SHA256(data.data(), CC_LONG(data.size()), digest);

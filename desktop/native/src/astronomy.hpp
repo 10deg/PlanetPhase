@@ -36,6 +36,8 @@ inline void need(bool b, const char* what) {
         throw std::runtime_error(what);
 }
 using Bytes = std::vector<uint8_t>;
+// Only built-in files go through this accessor. User imports always use load().
+Bytes bundled(const std::string& name);
 inline Bytes load(const std::filesystem::path& path, size_t limit = 300000000) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
     auto n = in.tellg();
@@ -86,7 +88,8 @@ struct Ephemeris {
                 return &*s;
         return nullptr;
     }
-    explicit Ephemeris(const std::filesystem::path& path) : data(load(path, 1024ULL * 1024 * 1024)) {
+    explicit Ephemeris(const std::filesystem::path& path) : Ephemeris(load(path, 1024ULL * 1024 * 1024)) {}
+    explicit Ephemeris(Bytes bytes) : data(std::move(bytes)) {
         need(data.size() > 1024 && !memcmp(data.data(), "DAF/SPK", 7), "请选择 JPL 行星星历 .bsp 文件");
         big = !memcmp(data.data() + 88, "BIG-IEEE", 8);
         need((big || !memcmp(data.data() + 88, "LTL-IEEE", 8)) && read<int>(8) == 2 && read<int>(12) == 6,
@@ -415,8 +418,8 @@ struct Events {
     double high = 0;
 };
 struct Astronomy {
-    Ephemeris eph{"MapData/de440s.bsp"};
-    Bytes eop = load("MapData/eop.bin");
+    Ephemeris eph{bundled("MapData/de440s.bsp")};
+    Bytes eop = bundled("MapData/eop.bin");
     Clock at(const Site& s, int64_t utc) const {
         Date d = Date::from(utc);
         return station(eph, eop, d.year, d.month, d.day, d.hour, d.minute, d.second, s.lat, s.lon, s.height);

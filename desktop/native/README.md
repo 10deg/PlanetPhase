@@ -10,6 +10,12 @@
 - [sources.hpp](src/sources.hpp)、[geotiff.hpp](src/geotiff.hpp) 和 [offline.hpp](src/offline.hpp) 负责导入、校验、持久化和恢复数据。导入成功后才切换数据。个人设置与旧桌面版分开保存。
 - [windows.cpp](src/windows.cpp) 和 [mac.mm](src/mac.mm) 创建窗口并处理系统文件选择、导出和离线请求。数据任务在后台队列执行。
 
+## 分发目录
+
+基础 ZIP 解压后，`PlanetPhase/` 中只保留 `PlanetPhase.exe` 或 `PlanetPhase.app`，以及同级的 `Data/`。应用不依赖这个外部目录即可启动。Windows 使用 RCDATA 嵌入界面和基础数据，Mac 将同一批文件置于签名包的 `Contents/Resources/`。构建时从轻量地图数据库提取原始 WebP 瓦片，运行时按需直接读取，避免在安装目录生成散文件。
+
+`Data/README.md` 来自 [USAGE.md](USAGE.md)，`Data/NOTICE.txt` 合并项目、数据和第三方组件的许可。可选月图、高清包和自备文件统一放在这里。旧版程序旁的补充包仍受支持。
+
 ## 准备构建环境
 
 在仓库根目录创建 Python 3.9–3.12 虚拟环境，激活后执行下列命令。运行桌面程序时不需要 Python。
@@ -46,7 +52,7 @@ python -B desktop/native/build.py
 
 ## 回归验证
 
-完整构建后，安装 Python Playwright 和 Chromium，准备 `kernels/Venus_Magellan_Topography_Global_4641m_v02.tif`。若有 `dist/PlanetPhase-offline-data.zip`，可加 `--hd` 核验高清包的导入、重启、损坏回退和随程序放置的用法。
+完整构建后，安装 Python Playwright 和 Chromium，准备 `kernels/Venus_Magellan_Topography_Global_4641m_v02.tif`。若有 `dist/PlanetPhase-offline-data.zip`，可加 `--hd` 核验高清包的导入、重启、损坏回退和放入 `Data` 自动加载的用法。
 
 ```sh
 .venv/bin/python -B desktop/native/verify.py --hd
@@ -54,4 +60,4 @@ python -B desktop/native/build.py
 
 [verify.py](verify.py) 对照原版数据服务检查四套地貌目录及预览、天空位置和测量结果。在 Chromium 中对照 26 个界面状态，并运行原版桌面操作脚本。Mac 实际加载解压后的应用，测试基础及补充包模式，并用独立的测试程序验证 PNG 和标签文件。测试只使用临时用户目录。
 
-Windows 的自动检查覆盖 PE 架构、导入库和打包资源。需在 Windows 主机上另验 WebView2 启动、缩放、输入法和原生对话框。程序带 `--smoke-test` 启动时检查总览加载并返回进程退出码。临时构建目录为 `.cache/native/`，可在验证后移走。
+Windows 的自动检查覆盖 PE 架构、导入库和 RCDATA 资源。测试从真实 EXE 读取全部内置资源，逐一比对 Mac 应用包，再交给同一套 C++ 服务执行界面回归。需在 Windows 主机上另验 WebView2 启动、缩放、输入法和原生对话框。程序带 `--smoke-test` 启动时检查总览加载并返回进程退出码。临时构建目录为 `.cache/native/`，可在验证后移走。

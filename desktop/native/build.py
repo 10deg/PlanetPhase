@@ -7,6 +7,8 @@ import json
 import lzma
 import plistlib
 import shutil
+import sqlite3
+from contextlib import closing
 import struct
 import subprocess as sp
 import sys
@@ -178,6 +180,7 @@ here = base / "src"
 sdk = cache / "webview2"
 work = cache / "app"
 work.mkdir(exist_ok=True)
+builtin = work / "Builtin"
 source = root / "web/map"
 WEBVIEW2_VERSION = "1.0.3537.50"
 
@@ -210,14 +213,36 @@ def sdk_files():
             z.extract(name, sdk)
 
 
+def base_maps():
+    """Package only the already encoded tiles, not a writable SQLite database."""
+    tiles = builtin / "Tiles"
+    tiles.mkdir()
+    maps = builtin / "MapData"
+    maps.mkdir()
+    for path in sorted((common / "MapData").iterdir()):
+        if path.name == "logo.png":
+            continue  # converted into each platform's application icon
+        if path.suffix != ".sqlite":
+            shutil.copyfile(path, maps / path.name)
+            continue
+        key = path.name.removesuffix("_tiles.sqlite")
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            for z, x, y, data in db.execute("SELECT z,x,y,data FROM tiles"):
+                if data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+                    raise ValueError(f"Expected WebP in {path.name}")
+                (tiles / f"{key}-{z}-{x}-{y}.webp").write_bytes(data)
+
+
 def assets():
     # Derive metadata from the same original grids, zoom levels and classes at build time.
     # The app needs no Python and reads all actual terrain, names and positions in C++.
     if f'id="map-version">{VERSION}</span>' not in (source / "index.html").read_text(encoding="utf-8"):
         raise ValueError("Page version does not match planetlib")
-    ui = work / "Interface"
-    if ui.exists():
-        shutil.rmtree(ui)
+    if builtin.exists():
+        shutil.rmtree(builtin)
+    builtin.mkdir()
+    base_maps()
+    ui = builtin / "Interface"
     ui.mkdir()
     resources = {}
     for f in [*STATIC_FILES, "index.html", "favicon.svg", "bridge.js"]:
@@ -289,11 +314,25 @@ def mac(test=False):
     return out
 
 
+def windows_resources(out):
+    # IDs are local to this executable. Keep names in one UTF-8 index,
+    # so no resources are looked up relative to the current working directory.
+    files = sorted(p for p in builtin.rglob("*") if p.is_file())
+    ids = {p.relative_to(builtin).as_posix(): i for i, p in enumerate(files, 101)}
+    if len(ids) >= 65535 - 100:
+        raise ValueError("Too many Windows resources")
+    (out / "index.json").write_text(json.dumps(ids, sort_keys=True), encoding="ascii")
+    entries = ['100 RCDATA "index.json"']
+    for name, ident in ids.items():
+        entries.append(f'{ident} RCDATA "../app/Builtin/{name}"')
+    return "\n".join(entries) + "\n"
+
+
 def win():
     out = cache / "win"
     shutil.copyfile(root / "desktop/tauri/icons/icon.ico", out / "PlanetPhase.ico")
     numeric = VERSION.replace(".", ",") + ",0"
-    rc = (here / "version.rc.in").read_text(encoding="ascii")
+    rc = (here / "version.rc.in").read_text(encoding="ascii") + "\n" + windows_resources(out)
     (out / "logo.rc").write_text(
         rc.replace("@NUMERIC@", numeric).replace("@VERSION@", VERSION), encoding="ascii"
     )
@@ -339,15 +378,29 @@ def win():
     return work / "PlanetPhase.exe"
 
 
+def user_files(directory, platform):
+    data = directory / "Data"
+    data.mkdir(parents=True)
+    shutil.copyfile(base / "USAGE.md", data / "README.md")
+    # Keep original notices together and accessible without launching the app.
+    notices = [(p.name, p) for p in sorted((common / "notices").iterdir())]
+    if platform == "win":
+        notices.extend(("webview2-" + name, sdk / name) for name in ("LICENSE.txt", "NOTICE.txt"))
+    with (data / "NOTICE.txt").open("wb") as output:
+        for name, path in [("PlanetPhase LICENSE", common / "LICENSE"), *notices]:
+            output.write(f"=== {name} ===\n\n".encode())
+            output.write(path.read_bytes())
+            output.write(b"\n\n")
+
+
 def distribute(exe, platform):
+    manifest = builtin / "MapData/moon-addon.json"
+    if not manifest.is_file() or len(json.loads(manifest.read_bytes())) != 5:
+        raise ValueError("Prepare data and assets before packaging")
     with TemporaryDirectory(dir=cache) as tmp:
         directory = Path(tmp) / "PlanetPhase"
-        shutil.copytree(common, directory)
-        shutil.copyfile(base / "USAGE.md", directory / "使用说明.md")
-        shutil.copytree(work / "Interface", directory / "Interface")
+        user_files(directory, platform)
         if platform == "win":
-            for name in ("LICENSE.txt", "NOTICE.txt"):
-                shutil.copyfile(sdk / name, directory / "notices" / ("webview2-" + name))
             shutil.copyfile(exe, directory / "PlanetPhase.exe")
             label = "windows-x64"
         else:
@@ -355,7 +408,7 @@ def distribute(exe, platform):
             (app / "MacOS").mkdir(parents=True)
             shutil.copyfile(exe, app / "MacOS/PlanetPhase")
             (app / "MacOS/PlanetPhase").chmod(0o755)
-            (app / "Resources").mkdir()
+            shutil.copytree(builtin, app / "Resources")
             logo = (common / "MapData/logo.png").read_bytes()
             with Image.open(common / "MapData/logo.png") as image:
                 icon_type = {128: b"ic07", 256: b"ic08", 512: b"ic09", 1024: b"ic10"}[image.width]
@@ -393,10 +446,14 @@ def distribute(exe, platform):
                 "wac" in f.lower()
                 or "/MoonData/" in f
                 or f.endswith((".py", ".dll", ".lmap"))
-                or (f.endswith(".js") and not f.startswith("PlanetPhase/Interface/"))
+                or (f.endswith(".js") and "/Contents/Resources/Interface/" not in f)
                 for f in z.namelist()
             )
-            assert len(json.loads(z.read("PlanetPhase/MapData/moon-addon.json"))) == 5
+            program = "PlanetPhase.exe" if platform == "win" else "PlanetPhase.app"
+            assert {f.split("/")[1] for f in z.namelist()} == {"Data", program}
+            assert {f for f in z.namelist() if f.startswith("PlanetPhase/Data/")} == {
+                "PlanetPhase/Data/README.md", "PlanetPhase/Data/NOTICE.txt"
+            }
             print(
                 dest.name,
                 packaged.stat().st_size,

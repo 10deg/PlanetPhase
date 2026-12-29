@@ -16,7 +16,7 @@
 
 ## 使用
 
-在项目根目录启动本地服务。构建工具已经合并好 `dist/lowres/MapData/`，可直接使用。若只保留部分 ZIP，将它们解压到同一个新目录，合并其中的 `MapData/`，并在命令中指定该目录。请勿与高清缓存混放或使用桌面版「导入高清包」安装这些分包。
+在项目根目录启动本地服务。构建工具已经合并好 `dist/lowres/MapData/`，可直接使用。若只保留部分 ZIP，将它们解压到同一个新目录，合并其中的 `MapData/`，并在命令中指定该目录。请勿与高清缓存混放或使用桌面版「导入离线数据包」安装这些分包。
 
 ```sh
 .venv/bin/python web/planet_server.py --map-data dist/lowres/MapData --port 8778

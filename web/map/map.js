@@ -206,7 +206,7 @@
     const entry = $('moon-entry');
     entry.removeAttribute('href');
     entry.setAttribute('aria-disabled', 'true');
-    entry.title = '总览可查看月相。将月面补充包 PlanetPhase-moon-map.zip 放在程序旁，重启即可打开完整地图。';
+    entry.title = '总览可查看月相。把 PlanetPhase-moon-map.zip 放入程序旁的 Data 文件夹，重启即可打开完整月图。';
   }
   const preview = window.createPhasePreview({$, planets: PLANETS, displayDefaults, api, basisFor, navigate,
     writeHash, paintRange: workspace.paintRange});

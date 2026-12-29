@@ -87,6 +87,10 @@ static Reply desktop(ICoreWebView2WebResourceRequest* request, const Str& path, 
             picker.lStructSize = sizeof(picker);
             picker.hwndOwner = shell;
             picker.lpstrTitle = title.c_str();
+            auto data = dataDirectory();
+            std::error_code ec;
+            if (fs::is_directory(data, ec))
+                picker.lpstrInitialDir = data.c_str();
             picker.lpstrFile = pathBuffer.data();
             picker.nMaxFile = DWORD(pathBuffer.size());
             picker.lpstrFilter = action.dem()   ? L"GeoTIFF\0*.tif;*.tiff\0\0"

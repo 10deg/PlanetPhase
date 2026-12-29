@@ -5,12 +5,13 @@ PlanetPhase 轻量版主程序可独立使用。在「总览」或「天空示�
 ### 开启完整月球地图
 
 1. 完全退出 PlanetPhase。
-2. 把配套的 **PlanetPhase-moon-map.zip** 原样放到 **PlanetPhase.exe** 或 **PlanetPhase.app** 所在的文件夹，保持文件名不变。
-3. 重新启动程序，点「月球」打开完整地图。C++ 桌面版会校验并直接读取补充包。旧版 Windows `lite-lowres` 会在首次启动时将月图解压至 `%APPDATA%\PlanetPhase\datasets\moon`。
+2. 打开 `PlanetPhase.exe` 或 `PlanetPhase.app` 旁的 **Data** 文件夹。若文件夹不存在，请手动创建。
+3. 将 **PlanetPhase-moon-map.zip** 原样放入 `Data`，保留文件名和 ZIP 格式。
+4. 重新启动程序，点「月球」打开详细地图。校验和加载由程序自动完成。
 
-也可将补充包直接解压到程序目录，使 `MoonData` 文件夹和应用程序并列。此时可移走补充 ZIP。请勿放入 `MapData` 或使用「导入高清包」。
+也可将补充包里的 `MoonData` 文件夹放入 `Data`，确认路径为 `Data/MoonData/SLDEM-500m-Q80.lmap`。同一目录中优先使用有效的 ZIP。程序仍能读取放在应用旁的旧版补充包。请勿通过「导入离线数据包」安装月图。
 
-恢复基础总览时，退出程序并移走上述补充 ZIP 和 `MoonData` 文件夹，再启动。
+恢复基础总览时，退出程序，移走 `Data` 和应用旁的月图 ZIP 及 `MoonData`，再启动。完整操作说明见 `Data/README.md`。
 
 ### 补充包内容
 
